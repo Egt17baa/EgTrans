@@ -1,0 +1,214 @@
+//! Catálogo de fuentes de datos abiertas incluidas en la app.
+//!
+//! Todas las URL son descargas públicas de datos abiertos. Las condiciones de
+//! uso y la atribución obligatoria están en `DATA_SOURCES.md`.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum TransportMode {
+    Cercanias,
+    LargaDistancia,
+    Metro,
+    MetroLigero,
+    BusUrbano,
+    BusInterurbano,
+}
+
+/// Fuente de tiempo real asociada a un feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum RealtimeKind {
+    /// Solo horarios programados.
+    None,
+    /// GTFS-RT de Renfe Cercanías (posiciones, retrasos, avisos).
+    RenfeCercanias,
+    /// GTFS-RT de Renfe AV / Larga y Media Distancia.
+    RenfeLargaDistancia,
+    /// API MobilityLabs de la EMT (requiere cuenta gratuita del usuario).
+    EmtMadrid,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FeedInfo {
+    pub id: String,
+    pub name: String,
+    pub operator: String,
+    pub mode: TransportMode,
+    pub realtime: RealtimeKind,
+    pub url: String,
+    pub approx_size_mb: u32,
+    /// Requiere la clave del Punto de Acceso Nacional (nap.transportes.gob.es).
+    pub requires_nap_key: bool,
+    pub attribution: String,
+    pub license: String,
+    /// Rellenado por el motor: si los datos están descargados.
+    pub installed: bool,
+    /// Rellenado por el motor: fecha (epoch) de la última importación.
+    pub imported_at: Option<i64>,
+    /// Rellenado por el motor: el calendario del feed no cubre hoy y se
+    /// usan horarios aproximados por día de la semana.
+    pub approximate_calendar: bool,
+}
+
+pub(crate) struct FeedDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub operator: &'static str,
+    pub mode: TransportMode,
+    pub realtime: RealtimeKind,
+    pub url: &'static str,
+    pub approx_size_mb: u32,
+    pub requires_nap_key: bool,
+    pub attribution: &'static str,
+    pub license: &'static str,
+}
+
+const CRTM_ATTR: &str = "Fuente: Consorcio Regional de Transportes de Madrid (datos procesados)";
+const CRTM_LIC: &str = "Licencia de uso de datos abiertos del CRTM (crtm.es/licencia-de-uso)";
+const RENFE_ATTR: &str = "Fuente: Renfe Viajeros (data.renfe.com)";
+const RENFE_LIC: &str = "CC BY 4.0";
+const NAP_LIC: &str = "Licencia del Punto de Acceso Nacional de Transporte Multimodal";
+
+pub(crate) const FEEDS: &[FeedDef] = &[
+    FeedDef {
+        id: "renfe-cercanias",
+        name: "Cercanías (toda España)",
+        operator: "Renfe",
+        mode: TransportMode::Cercanias,
+        realtime: RealtimeKind::RenfeCercanias,
+        url: "https://ssl.renfe.com/ftransit/Fichero_CER_FOMENTO/fomento_transit.zip",
+        approx_size_mb: 16,
+        requires_nap_key: false,
+        attribution: RENFE_ATTR,
+        license: RENFE_LIC,
+    },
+    FeedDef {
+        id: "renfe-ld",
+        name: "AVE, Avlo, Alvia, Larga y Media Distancia",
+        operator: "Renfe",
+        mode: TransportMode::LargaDistancia,
+        realtime: RealtimeKind::RenfeLargaDistancia,
+        url: "https://ssl.renfe.com/gtransit/Fichero_AV_LD/google_transit.zip",
+        approx_size_mb: 4,
+        requires_nap_key: false,
+        attribution: RENFE_ATTR,
+        license: RENFE_LIC,
+    },
+    FeedDef {
+        id: "crtm-metro",
+        name: "Metro de Madrid",
+        operator: "Metro de Madrid / CRTM",
+        mode: TransportMode::Metro,
+        realtime: RealtimeKind::None,
+        url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/5c7f2951962540d69ffe8f640d94c246/data",
+        approx_size_mb: 2,
+        requires_nap_key: false,
+        attribution: CRTM_ATTR,
+        license: CRTM_LIC,
+    },
+    FeedDef {
+        id: "crtm-metro-ligero",
+        name: "Metro Ligero y Tranvía de Parla",
+        operator: "CRTM",
+        mode: TransportMode::MetroLigero,
+        realtime: RealtimeKind::None,
+        url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/aaed26cc0ff64b0c947ac0bc3e033196/data",
+        approx_size_mb: 1,
+        requires_nap_key: false,
+        attribution: CRTM_ATTR,
+        license: CRTM_LIC,
+    },
+    FeedDef {
+        id: "emt-madrid",
+        name: "Autobuses EMT Madrid",
+        operator: "EMT Madrid",
+        mode: TransportMode::BusUrbano,
+        realtime: RealtimeKind::EmtMadrid,
+        url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/868df0e58fca47e79b942902dffd7da0/data",
+        approx_size_mb: 21,
+        requires_nap_key: false,
+        attribution: "Fuente: EMT Madrid a través del CRTM (datos procesados)",
+        license: CRTM_LIC,
+    },
+    FeedDef {
+        id: "crtm-interurbanos",
+        name: "Autobuses interurbanos de la Comunidad de Madrid",
+        operator: "CRTM",
+        mode: TransportMode::BusInterurbano,
+        realtime: RealtimeKind::None,
+        url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/885399f83408473c8d815e40c5e702b7/data",
+        approx_size_mb: 74,
+        requires_nap_key: false,
+        attribution: CRTM_ATTR,
+        license: CRTM_LIC,
+    },
+    FeedDef {
+        id: "crtm-urbanos",
+        name: "Autobuses urbanos de otros municipios de Madrid",
+        operator: "CRTM",
+        mode: TransportMode::BusUrbano,
+        realtime: RealtimeKind::None,
+        url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data",
+        approx_size_mb: 20,
+        requires_nap_key: false,
+        attribution: CRTM_ATTR,
+        license: CRTM_LIC,
+    },
+    FeedDef {
+        id: "ouigo",
+        name: "OUIGO España (horarios)",
+        operator: "OUIGO",
+        mode: TransportMode::LargaDistancia,
+        realtime: RealtimeKind::None,
+        url: "https://nap.transportes.gob.es/api/Fichero/download/1766",
+        approx_size_mb: 1,
+        requires_nap_key: true,
+        attribution: "Fuente: Punto de Acceso Nacional de Transporte Multimodal (MITMS)",
+        license: NAP_LIC,
+    },
+];
+
+pub(crate) fn find(id: &str) -> Option<&'static FeedDef> {
+    FEEDS.iter().find(|f| f.id == id)
+}
+
+impl FeedDef {
+    pub(crate) fn info(&self) -> FeedInfo {
+        FeedInfo {
+            id: self.id.into(),
+            name: self.name.into(),
+            operator: self.operator.into(),
+            mode: self.mode,
+            realtime: self.realtime,
+            url: self.url.into(),
+            approx_size_mb: self.approx_size_mb,
+            requires_nap_key: self.requires_nap_key,
+            attribution: self.attribution.into(),
+            license: self.license.into(),
+            installed: false,
+            imported_at: None,
+            approximate_calendar: false,
+        }
+    }
+}
+
+/// Modo de transporte a partir del `route_type` GTFS cuando el feed mezcla modos.
+pub(crate) fn mode_for(feed_mode: TransportMode, route_type: i64) -> TransportMode {
+    match (feed_mode, route_type) {
+        (TransportMode::MetroLigero, _) | (_, 0) => TransportMode::MetroLigero,
+        (TransportMode::Cercanias | TransportMode::LargaDistancia, _) => feed_mode,
+        (_, 1) => TransportMode::Metro,
+        _ => feed_mode,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_unique() {
+        let mut ids: Vec<_> = FEEDS.iter().map(|f| f.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), FEEDS.len());
+    }
+}
