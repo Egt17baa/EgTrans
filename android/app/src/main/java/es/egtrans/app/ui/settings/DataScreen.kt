@@ -1,7 +1,6 @@
 package es.egtrans.app.ui.settings
 
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import es.egtrans.app.BuildConfig
 import es.egtrans.app.data.Repository
 import es.egtrans.app.data.SettingsStore
@@ -101,7 +101,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
             }
             EmtCard(repo, settings)
             NapCard(settings)
-            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }, onOpenLicenses = onOpenLicenses)
+            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }, onOpenLicenses = onOpenLicenses)
         }
     }
 }

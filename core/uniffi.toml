@@ -1,0 +1,7 @@
+# Configuración de los bindings Kotlin generados por UniFFI.
+[bindings.kotlin]
+package_name = "uniffi.egtrans_core"
+# Usa el Cleaner de JNA en vez de java.lang.ref.Cleaner (API 33+).
+android = true
+# Evita Reference.reachabilityFence (API 28+): la app soporta Android 8 (API 26).
+java_8_compatible = true

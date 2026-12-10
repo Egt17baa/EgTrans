@@ -100,7 +100,7 @@ fun TripScreen(
         }
         Row(Modifier.padding(16.dp, 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(listOfNotNull(t.trainNumber?.let { "Tren $it" }, t.lineName).joinToString(" · "), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            DelayText(t.delaySecs, t.cancelled)
+            DelayText(t.delaySecs, cancelled = t.cancelled)
             if (!t.realtime) Text("Horario programado", style = MaterialTheme.typography.labelSmall)
         }
 

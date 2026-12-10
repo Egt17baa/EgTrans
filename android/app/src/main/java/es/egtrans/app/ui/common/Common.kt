@@ -91,7 +91,7 @@ private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f
 
 /** Retraso en texto y color, accesible sin depender solo del color. */
 @Composable
-fun DelayText(delaySecs: Long?, cancelled: Boolean = false, modifier: Modifier = Modifier) {
+fun DelayText(delaySecs: Long?, modifier: Modifier = Modifier, cancelled: Boolean = false) {
     val (text, color) = when {
         cancelled -> "Cancelado" to Punctuality.late
         delaySecs == null -> return

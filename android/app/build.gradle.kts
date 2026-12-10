@@ -98,6 +98,7 @@ val uniffiBindings by tasks.registering(Exec::class) {
     )
     inputs.dir(coreDir.dir("src"))
     inputs.file(coreDir.file("Cargo.toml"))
+    inputs.file(coreDir.file("uniffi.toml"))
     outputs.dir(bindingsDir)
 }
 

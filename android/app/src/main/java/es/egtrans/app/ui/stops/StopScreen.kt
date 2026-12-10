@@ -206,7 +206,7 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
                     }
                     Text(hhmm(best), style = MaterialTheme.typography.labelMedium)
                 }
-                DelayText(d.delaySecs, d.cancelled)
+                DelayText(d.delaySecs, cancelled = d.cancelled)
             }
         },
     )
