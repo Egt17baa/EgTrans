@@ -74,6 +74,13 @@ CREATE TABLE IF NOT EXISTS frequencies(
     headway INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS frequencies_trip ON frequencies(feed, trip_id);
+CREATE INDEX IF NOT EXISTS trips_route ON trips(feed, route_id);
+CREATE TABLE IF NOT EXISTS stop_routes(
+    feed TEXT NOT NULL,
+    stop_id TEXT NOT NULL,
+    route_id TEXT NOT NULL,
+    PRIMARY KEY(feed, stop_id, route_id)
+) WITHOUT ROWID;
 "#;
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -91,9 +98,22 @@ pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
         "stop_times",
         "service_dates",
         "frequencies",
+        "stop_routes",
         "feeds",
     ] {
         conn.execute(&format!("DELETE FROM {table} WHERE feed = ?1"), [feed])?;
     }
+    Ok(())
+}
+
+/// Rellena la tabla parada → líneas de un feed (se usa para los transbordos).
+pub fn build_stop_routes(conn: &Connection, feed: &str) -> Result<()> {
+    conn.execute(
+        "INSERT OR IGNORE INTO stop_routes(feed, stop_id, route_id)
+         SELECT DISTINCT st.feed, st.stop_id, t.route_id FROM stop_times st
+         JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+         WHERE st.feed = ?1",
+        [feed],
+    )?;
     Ok(())
 }

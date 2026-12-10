@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.Icon
@@ -35,6 +36,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import es.egtrans.app.ui.lines.LineScreen
+import es.egtrans.app.ui.lines.LinesScreen
 import es.egtrans.app.ui.live.LiveScreen
 import es.egtrans.app.ui.settings.DataScreen
 import es.egtrans.app.ui.settings.LicensesScreen
@@ -60,12 +63,14 @@ private data class Tab(val route: String, val label: String, val icon: androidx.
 
 private val tabs = listOf(
     Tab("live", "En directo", Icons.Filled.Train),
+    Tab("lines", "Líneas", Icons.Filled.Route),
     Tab("stops", "Paradas", Icons.Filled.Place),
     Tab("data", "Datos", Icons.Filled.Settings),
 )
 
 object Routes {
     fun stop(feed: String, stop: String) = "stop/${Uri.encode(feed)}/${Uri.encode(stop)}"
+    fun line(feed: String, line: String) = "line/${Uri.encode(feed)}/${Uri.encode(line)}"
     fun trip(feed: String, trip: String, serviceDate: Long? = null) =
         "trip/${Uri.encode(feed)}/${Uri.encode(trip)}?date=${serviceDate ?: 0}"
 }
@@ -116,6 +121,21 @@ private fun AppRoot(app: EgTransApp) {
         NavHost(nav, startDestination = "live", modifier = Modifier.padding(pad)) {
             composable("live") {
                 LiveScreen(app.repository, onOpenTrip = { feed, trip -> nav.navigate(Routes.trip(feed, trip)) }, onGoToData = { nav.navigate("data") })
+            }
+            composable("lines") {
+                LinesScreen(app.repository, onOpenLine = { f, l -> nav.navigate(Routes.line(f, l)) }, onGoToData = { nav.navigate("data") })
+            }
+            composable(
+                "line/{feed}/{line}",
+                arguments = listOf(navArgument("feed") { type = NavType.StringType }, navArgument("line") { type = NavType.StringType }),
+            ) { e ->
+                LineScreen(
+                    app.repository,
+                    feedId = e.arguments?.getString("feed").orEmpty(),
+                    lineId = e.arguments?.getString("line").orEmpty(),
+                    onBack = { nav.popBackStack() },
+                    onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) },
+                )
             }
             composable("stops") {
                 StopsScreen(app.repository, app.settings, onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) }, onGoToData = { nav.navigate("data") })

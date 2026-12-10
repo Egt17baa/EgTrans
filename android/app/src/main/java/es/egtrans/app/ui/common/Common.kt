@@ -72,18 +72,24 @@ fun modeName(mode: TransportMode): String = when (mode) {
 
 /** Distintivo de línea con su color oficial. */
 @Composable
-fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifier = Modifier) {
+fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifier = Modifier, small: Boolean = false) {
     val bg = parseColor(color, MaterialTheme.colorScheme.primary)
     val fg = parseColor(textColor, if (bg.luminance() > 0.6f) Color.Black else Color.White)
     Box(
         modifier
-            .widthIn(min = 40.dp)
-            .background(bg, RoundedCornerShape(6.dp))
-            .padding(horizontal = 6.dp, vertical = 3.dp)
+            .widthIn(min = if (small) 26.dp else 40.dp)
+            .background(bg, RoundedCornerShape(if (small) 6.dp else 8.dp))
+            .padding(horizontal = if (small) 5.dp else 6.dp, vertical = if (small) 1.dp else 3.dp)
             .semantics { contentDescription = "Línea $line" },
         contentAlignment = Alignment.Center,
     ) {
-        Text(line, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(
+            line,
+            color = fg,
+            style = if (small) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+        )
     }
 }
 

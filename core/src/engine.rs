@@ -245,6 +245,20 @@ impl EgTrans {
         queries::get_stop(&lock(&self.conn), &feed_id, &stop_id)
     }
 
+    /// Líneas de una red (feed), ordenadas por sección y número.
+    pub fn lines(&self, feed_id: String) -> Result<Vec<crate::lines::LineInfo>> {
+        crate::lines::lines(&lock(&self.conn), &feed_id)
+    }
+
+    /// Paradas en orden de cada sentido de una línea, con transbordos.
+    pub fn line_details(
+        &self,
+        feed_id: String,
+        line_id: String,
+    ) -> Result<crate::lines::LineDetails> {
+        crate::lines::line_details(&lock(&self.conn), &feed_id, &line_id)
+    }
+
     /// Próximas salidas de una parada, con retrasos de Renfe si los hay.
     pub fn departures(
         &self,
