@@ -1,0 +1,74 @@
+package es.egtrans.app.data
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import uniffi.egtrans_core.BusArrival
+import uniffi.egtrans_core.CoreException
+import uniffi.egtrans_core.Departure
+import uniffi.egtrans_core.EgTrans
+import uniffi.egtrans_core.FeedInfo
+import uniffi.egtrans_core.ImportStats
+import uniffi.egtrans_core.LiveTrain
+import uniffi.egtrans_core.RailNetwork
+import uniffi.egtrans_core.ServiceAlert
+import uniffi.egtrans_core.StopInfo
+import uniffi.egtrans_core.SyncListener
+import uniffi.egtrans_core.TripDetails
+
+/** Puente entre la interfaz y el núcleo Rust: todo se ejecuta fuera del hilo principal. */
+class Repository(dataDir: String, private val settings: SettingsStore) {
+    private val io: CoroutineDispatcher = Dispatchers.IO
+    private val core: EgTrans by lazy { EgTrans(dataDir) }
+
+    suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
+
+    suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
+        val days = settings.daysAhead.first().toUInt()
+        core.syncFeed(
+            feedId,
+            settings.napKey(),
+            days,
+            object : SyncListener {
+                override fun onProgress(stage: String, done: ULong, total: ULong) {
+                    onProgress(stage, if (total > 0u) (done.toDouble() / total.toDouble()).toFloat() else null)
+                }
+            },
+        )
+    }
+
+    suspend fun deleteFeed(feedId: String) = withContext(io) { core.deleteFeed(feedId) }
+
+    suspend fun search(query: String): List<StopInfo> = withContext(io) { core.searchStops(query, 60u) }
+
+    suspend fun nearby(lat: Double, lon: Double): List<StopInfo> = withContext(io) { core.nearbyStops(lat, lon, 800.0, 40u) }
+
+    suspend fun stop(feedId: String, stopId: String): StopInfo = withContext(io) { core.stop(feedId, stopId) }
+
+    suspend fun departures(feedId: String, stopId: String): List<Departure> =
+        withContext(io) { core.departures(feedId, stopId, 40u, 180u) }
+
+    suspend fun trip(feedId: String, tripId: String, serviceDate: Long?): TripDetails =
+        withContext(io) { core.tripDetails(feedId, tripId, serviceDate) }
+
+    suspend fun liveTrains(network: RailNetwork, force: Boolean): List<LiveTrain> =
+        withContext(io) { core.liveTrains(network, force) }
+
+    suspend fun alerts(network: RailNetwork): List<ServiceAlert> = withContext(io) { core.alerts(network) }
+
+    suspend fun emtArrivals(stopCode: String): List<BusArrival> =
+        withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
+
+    suspend fun checkEmt() = withContext(io) { core.emtCheckCredentials(settings.emtCredentials()) }
+}
+
+/** Mensaje legible para el usuario. */
+fun Throwable.userMessage(): String = when (this) {
+    is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"
+    is CoreException.Auth -> msg
+    is CoreException.NotFound -> "No encontrado: $msg"
+    is CoreException.Data -> "Datos no válidos: $msg"
+    is CoreException.Storage -> "Error de almacenamiento: $msg"
+    else -> message ?: toString()
+}

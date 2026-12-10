@@ -1,0 +1,687 @@
+//! Consultas sobre la base de datos local combinadas con el tiempo real.
+//! Todas las funciones reciben `now` para poder probarlas de forma determinista.
+
+use std::collections::HashMap;
+
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
+
+use crate::catalog::{self, TransportMode};
+use crate::error::{CoreError, Result};
+use crate::model::*;
+use crate::realtime::{RtSnapshot, VehicleRt, platform_from_label};
+use crate::text::normalize;
+use crate::timeutil::{add_days, date_to_int, int_to_date, local_date, service_day_base};
+
+fn feed_mode(feed: &str) -> TransportMode {
+    catalog::find(feed)
+        .map(|f| f.mode)
+        .unwrap_or(TransportMode::BusUrbano)
+}
+
+fn placeholders(n: usize, first: usize) -> String {
+    (0..n)
+        .map(|i| format!("?{}", first + i))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// Nº de tren legible a partir del viaje.
+pub fn train_number(feed: &str, trip_id: &str, short_name: Option<&str>) -> Option<String> {
+    if let Some(s) = short_name.map(str::trim).filter(|s| !s.is_empty()) {
+        let t = s.trim_start_matches('0');
+        return Some(if t.is_empty() {
+            s.to_string()
+        } else {
+            t.to_string()
+        });
+    }
+    if feed == "renfe-cercanias" {
+        // "1043J19799C1" → "19799"
+        let digits: String = trip_id
+            .chars()
+            .skip(5)
+            .take_while(char::is_ascii_digit)
+            .collect();
+        return (!digits.is_empty()).then_some(digits);
+    }
+    None
+}
+
+fn stop_and_children(conn: &Connection, feed: &str, stop_id: &str) -> Result<Vec<String>> {
+    let mut st =
+        conn.prepare_cached("SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2")?;
+    let mut ids: Vec<String> = st
+        .query_map(params![feed, stop_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    ids.push(stop_id.to_string());
+    Ok(ids)
+}
+
+fn lines_at(conn: &Connection, feed: &str, stop_id: &str) -> Result<Vec<String>> {
+    let ids = stop_and_children(conn, feed, stop_id)?;
+    let sql = format!(
+        "SELECT DISTINCT r.short_name FROM stop_times st
+         JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+         JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
+         WHERE st.feed = ?1 AND st.stop_id IN ({}) AND r.short_name IS NOT NULL LIMIT 400",
+        placeholders(ids.len(), 2)
+    );
+    let mut vals: Vec<Value> = vec![feed.to_string().into()];
+    vals.extend(ids.into_iter().map(Value::from));
+    let mut st = conn.prepare(&sql)?;
+    let mut lines: Vec<String> = st
+        .query_map(params_from_iter(vals), |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    lines.sort_by_key(|l| natural_key(l));
+    lines.dedup();
+    lines.truncate(16);
+    Ok(lines)
+}
+
+fn natural_key(s: &str) -> (String, u64, String) {
+    let prefix: String = s.chars().take_while(|c| !c.is_ascii_digit()).collect();
+    let rest = &s[prefix.len()..];
+    let num: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    (
+        prefix,
+        num.parse().unwrap_or(0),
+        rest[num.len()..].to_string(),
+    )
+}
+
+const VISIBLE_STOP: &str = "s.location_type IN (0, 1)
+    AND (s.parent IS NULL OR NOT EXISTS (SELECT 1 FROM stops p WHERE p.feed = s.feed AND p.stop_id = s.parent))";
+
+pub fn search_stops(conn: &Connection, query: &str, limit: u32) -> Result<Vec<StopInfo>> {
+    let q = normalize(query);
+    if q.is_empty() {
+        return Ok(vec![]);
+    }
+    let sql = format!(
+        "SELECT s.feed, s.stop_id, s.code, s.name, s.lat, s.lon FROM stops s
+         WHERE (s.norm LIKE '%' || ?1 || '%' OR s.code = ?2) AND {VISIBLE_STOP}
+         ORDER BY (s.code = ?2) DESC, (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name)
+         LIMIT ?3"
+    );
+    let mut st = conn.prepare(&sql)?;
+    let rows = st.query_map(params![q, query.trim(), limit], row_to_stop)?;
+    let mut out = Vec::new();
+    for r in rows {
+        let mut s = r?;
+        s.lines = lines_at(conn, &s.feed_id, &s.stop_id)?;
+        out.push(s);
+    }
+    Ok(out)
+}
+
+fn row_to_stop(r: &rusqlite::Row<'_>) -> rusqlite::Result<StopInfo> {
+    let feed: String = r.get(0)?;
+    Ok(StopInfo {
+        mode: feed_mode(&feed),
+        feed_id: feed,
+        stop_id: r.get(1)?,
+        code: r.get(2)?,
+        name: r.get(3)?,
+        lat: r.get(4)?,
+        lon: r.get(5)?,
+        distance_m: None,
+        lines: vec![],
+    })
+}
+
+pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
+    let dp = p2 - p1;
+    let dl = (lon2 - lon1).to_radians();
+    let a = (dp / 2.0).sin().powi(2) + p1.cos() * p2.cos() * (dl / 2.0).sin().powi(2);
+    6_371_000.0 * 2.0 * a.sqrt().asin()
+}
+
+pub fn nearby_stops(
+    conn: &Connection,
+    lat: f64,
+    lon: f64,
+    radius_m: f64,
+    limit: u32,
+) -> Result<Vec<StopInfo>> {
+    let dlat = radius_m / 111_320.0;
+    let dlon = radius_m / (111_320.0 * lat.to_radians().cos().max(0.01));
+    let sql = format!(
+        "SELECT s.feed, s.stop_id, s.code, s.name, s.lat, s.lon FROM stops s
+         WHERE s.lat BETWEEN ?1 AND ?2 AND s.lon BETWEEN ?3 AND ?4 AND {VISIBLE_STOP}"
+    );
+    let mut st = conn.prepare(&sql)?;
+    let mut out: Vec<StopInfo> = st
+        .query_map(
+            params![lat - dlat, lat + dlat, lon - dlon, lon + dlon],
+            row_to_stop,
+        )?
+        .filter_map(|r| r.ok())
+        .filter_map(|mut s| {
+            let d = haversine_m(lat, lon, s.lat?, s.lon?);
+            (d <= radius_m).then(|| {
+                s.distance_m = Some(d);
+                s
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.distance_m
+            .partial_cmp(&b.distance_m)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    out.truncate(limit as usize);
+    for s in &mut out {
+        s.lines = lines_at(conn, &s.feed_id, &s.stop_id)?;
+    }
+    Ok(out)
+}
+
+pub fn get_stop(conn: &Connection, feed: &str, stop_id: &str) -> Result<StopInfo> {
+    let mut s = conn
+        .query_row(
+            "SELECT s.feed, s.stop_id, s.code, s.name, s.lat, s.lon FROM stops s WHERE s.feed = ?1 AND s.stop_id = ?2",
+            params![feed, stop_id],
+            row_to_stop,
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::not_found(format!("parada {stop_id}")))?;
+    s.lines = lines_at(conn, feed, stop_id)?;
+    Ok(s)
+}
+
+const ROUTE_COLS: &str = "r.short_name, r.long_name, r.color, r.text_color, r.route_type, t.short_name,
+    COALESCE(t.headsign, (SELECT s.name FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+        WHERE x.feed = st.feed AND x.trip_id = st.trip_id ORDER BY x.seq DESC LIMIT 1), '')";
+
+struct RouteCols {
+    line: String,
+    line_name: Option<String>,
+    color: Option<String>,
+    text_color: Option<String>,
+    route_type: i64,
+    trip_short: Option<String>,
+    headsign: String,
+}
+
+fn route_cols(r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<RouteCols> {
+    Ok(RouteCols {
+        line: r.get::<_, Option<String>>(i)?.unwrap_or_default(),
+        line_name: r.get(i + 1)?,
+        color: r.get(i + 2)?,
+        text_color: r.get(i + 3)?,
+        route_type: r.get(i + 4)?,
+        trip_short: r.get(i + 5)?,
+        headsign: r.get(i + 6)?,
+    })
+}
+
+/// Próximas salidas en una parada (y sus andenes hijos).
+pub fn departures(
+    conn: &Connection,
+    feed: &str,
+    stop_id: &str,
+    now: i64,
+    limit: u32,
+    horizon_secs: i64,
+    rt: Option<&RtSnapshot>,
+) -> Result<Vec<Departure>> {
+    let ids = stop_and_children(conn, feed, stop_id)?;
+    let fmode = feed_mode(feed);
+    let today = local_date(now);
+    let vehicles: HashMap<&str, &VehicleRt> = rt
+        .map(|r| r.vehicles.iter().map(|v| (v.trip_id.as_str(), v)).collect())
+        .unwrap_or_default();
+    let mut out: Vec<Departure> = Vec::new();
+
+    for date in [add_days(today, -1), today] {
+        let base = service_day_base(date);
+        let dint = date_to_int(date);
+        // Una hora hacia atrás para recoger trenes con retraso.
+        let from = now - base - 3600;
+        let to = now - base + horizon_secs;
+        if to < 0 {
+            continue;
+        }
+        let n = ids.len();
+        let in_ids = placeholders(n, 5);
+        let not_last = "st.seq < (SELECT MAX(y.seq) FROM stop_times y WHERE y.feed = st.feed AND y.trip_id = st.trip_id)";
+
+        // Viajes con horario fijo.
+        let sql = format!(
+            "SELECT st.trip_id, st.stop_id, st.dep, {ROUTE_COLS}
+             FROM stop_times st
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             JOIN service_dates sd ON sd.feed = t.feed AND sd.service_id = t.service_id AND sd.date = ?2
+             JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
+             WHERE st.feed = ?1 AND st.dep BETWEEN ?3 AND ?4 AND st.stop_id IN ({in_ids})
+               AND {not_last}
+               AND NOT EXISTS (SELECT 1 FROM frequencies f WHERE f.feed = st.feed AND f.trip_id = st.trip_id)
+             ORDER BY st.dep LIMIT 300"
+        );
+        let mut vals: Vec<Value> =
+            vec![feed.to_string().into(), dint.into(), from.into(), to.into()];
+        vals.extend(ids.iter().cloned().map(Value::from));
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(vals.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                route_cols(r, 3)?,
+            ))
+        })?;
+        for row in rows {
+            let (trip_id, sid, dep, rc) = row?;
+            let mut d = make_departure(feed, fmode, &trip_id, &sid, dint, base + dep, rc, None);
+            apply_rt(&mut d, rt, &vehicles);
+            out.push(d);
+        }
+
+        // Viajes por frecuencias (Metro): se generan las salidas de la ventana.
+        let sql = format!(
+            "SELECT st.trip_id, st.stop_id,
+                    st.dep - (SELECT MIN(x.dep) FROM stop_times x WHERE x.feed = st.feed AND x.trip_id = st.trip_id),
+                    f.start, f.end, f.headway, {ROUTE_COLS}
+             FROM frequencies f
+             JOIN stop_times st ON st.feed = f.feed AND st.trip_id = f.trip_id
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             JOIN service_dates sd ON sd.feed = t.feed AND sd.service_id = t.service_id AND sd.date = ?2
+             JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
+             WHERE f.feed = ?1 AND ?3 = ?3 AND ?4 = ?4 AND st.stop_id IN ({in_ids}) AND {not_last}"
+        );
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(vals.iter()), |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, i64>(4)?,
+                r.get::<_, i64>(5)?,
+                route_cols(r, 6)?,
+            ))
+        })?;
+        let from_now = now - base;
+        for row in rows {
+            let (trip_id, sid, off, start, end, headway, rc) = row?;
+            let first_k = ((from_now - off - start) as f64 / headway as f64)
+                .ceil()
+                .max(0.0) as i64;
+            for k in first_k..first_k + 12 {
+                let t0 = start + k * headway;
+                if t0 >= end || t0 + off > to {
+                    break;
+                }
+                let rc = RouteCols {
+                    line: rc.line.clone(),
+                    line_name: rc.line_name.clone(),
+                    color: rc.color.clone(),
+                    text_color: rc.text_color.clone(),
+                    route_type: rc.route_type,
+                    trip_short: None,
+                    headsign: rc.headsign.clone(),
+                };
+                out.push(make_departure(
+                    feed,
+                    fmode,
+                    &trip_id,
+                    &sid,
+                    dint,
+                    base + t0 + off,
+                    rc,
+                    Some(headway),
+                ));
+            }
+        }
+    }
+
+    out.retain(|d| d.best_time() >= now - 30);
+    out.sort_by_key(|d| (d.best_time(), d.line.clone()));
+    // Los tramos de frecuencias de distintos viajes plantilla pueden solaparse.
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|d| {
+        let key = if d.headway_secs.is_some() {
+            (
+                d.line.clone(),
+                d.headsign.clone(),
+                d.scheduled,
+                String::new(),
+            )
+        } else {
+            (
+                d.trip_id.clone(),
+                String::new(),
+                d.scheduled,
+                d.service_date.to_string(),
+            )
+        };
+        seen.insert(key)
+    });
+    out.truncate(limit as usize);
+    Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn make_departure(
+    feed: &str,
+    fmode: TransportMode,
+    trip_id: &str,
+    stop_id: &str,
+    service_date: i64,
+    scheduled: i64,
+    rc: RouteCols,
+    headway: Option<i64>,
+) -> Departure {
+    Departure {
+        feed_id: feed.to_string(),
+        trip_id: trip_id.to_string(),
+        stop_id: stop_id.to_string(),
+        service_date,
+        train_number: train_number(feed, trip_id, rc.trip_short.as_deref()),
+        line: rc.line,
+        line_name: rc.line_name,
+        color: rc.color,
+        text_color: rc.text_color,
+        mode: catalog::mode_for(fmode, rc.route_type),
+        headsign: rc.headsign,
+        scheduled,
+        estimated: None,
+        delay_secs: None,
+        cancelled: false,
+        realtime: false,
+        headway_secs: headway,
+        platform: None,
+    }
+}
+
+fn apply_rt(d: &mut Departure, rt: Option<&RtSnapshot>, vehicles: &HashMap<&str, &VehicleRt>) {
+    let Some(rt) = rt else { return };
+    if let Some(trip) = rt.trips.get(&d.trip_id) {
+        d.realtime = true;
+        d.cancelled = trip.cancelled;
+        if let Some(delay) = trip.delay_at(&d.stop_id) {
+            d.delay_secs = Some(delay);
+            d.estimated = Some(d.scheduled + delay);
+        }
+    }
+    if let Some(v) = vehicles.get(d.trip_id.as_str()) {
+        d.realtime = true;
+        if v.stop_id.as_deref() == Some(d.stop_id.as_str()) {
+            d.platform = v.label.as_deref().and_then(platform_from_label);
+        }
+    }
+}
+
+/// Fecha de servicio más probable para un viaje en curso o próximo.
+fn guess_service_date(conn: &Connection, feed: &str, trip_id: &str, now: i64) -> Result<i64> {
+    let (first, last): (Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT MIN(dep), MAX(arr) FROM stop_times WHERE feed = ?1 AND trip_id = ?2",
+        params![feed, trip_id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let (Some(first), Some(last)) = (first, last) else {
+        return Err(CoreError::not_found(format!("viaje {trip_id}")));
+    };
+    let mut st = conn.prepare_cached(
+        "SELECT sd.date FROM service_dates sd JOIN trips t ON t.feed = sd.feed AND t.service_id = sd.service_id
+         WHERE t.feed = ?1 AND t.trip_id = ?2 ORDER BY sd.date",
+    )?;
+    let dates: Vec<i64> = st
+        .query_map(params![feed, trip_id], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    let today = date_to_int(local_date(now));
+    // 1) el día en el que `now` cae dentro del recorrido (con margen);
+    // 2) el siguiente día con servicio; 3) el último conocido.
+    let in_progress = dates.iter().copied().find(|d| {
+        int_to_date(*d).is_some_and(|date| {
+            let b = service_day_base(date);
+            now >= b + first - 3600 && now <= b + last + 7200
+        })
+    });
+    Ok(in_progress
+        .or_else(|| dates.iter().copied().find(|d| *d >= today))
+        .or_else(|| dates.last().copied())
+        .unwrap_or(today))
+}
+
+pub fn trip_details(
+    conn: &Connection,
+    feed: &str,
+    trip_id: &str,
+    service_date: Option<i64>,
+    now: i64,
+    rt: Option<&RtSnapshot>,
+) -> Result<TripDetails> {
+    let sdate = match service_date {
+        Some(d) => d,
+        None => guess_service_date(conn, feed, trip_id, now)?,
+    };
+    let base = int_to_date(sdate)
+        .map(service_day_base)
+        .ok_or_else(|| CoreError::data("fecha no válida"))?;
+    let fmode = feed_mode(feed);
+
+    let rc = conn
+        .query_row(
+            &format!(
+                "SELECT {ROUTE_COLS} FROM trips t JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
+                 JOIN (SELECT ?1 AS feed, ?2 AS trip_id) st WHERE t.feed = ?1 AND t.trip_id = ?2"
+            ),
+            params![feed, trip_id],
+            |r| route_cols(r, 0),
+        )
+        .optional()?
+        .ok_or_else(|| CoreError::not_found(format!("viaje {trip_id}")))?;
+
+    let mut st = conn.prepare_cached(
+        "SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, st.seq, st.arr, st.dep
+         FROM stop_times st LEFT JOIN stops s ON s.feed = st.feed AND s.stop_id = st.stop_id
+         WHERE st.feed = ?1 AND st.trip_id = ?2 ORDER BY st.seq",
+    )?;
+    let mut stops: Vec<TripStop> = st
+        .query_map(params![feed, trip_id], |r| {
+            Ok(TripStop {
+                stop_id: r.get(0)?,
+                name: r.get(1)?,
+                lat: r.get(2)?,
+                lon: r.get(3)?,
+                seq: r.get(4)?,
+                scheduled_arrival: base + r.get::<_, i64>(5)?,
+                scheduled_departure: base + r.get::<_, i64>(6)?,
+                estimated_arrival: None,
+                estimated_departure: None,
+                status: StopStatus::Upcoming,
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+
+    let trip_rt = rt.and_then(|r| r.trips.get(trip_id));
+    let vehicle = rt.and_then(|r| r.vehicles.iter().find(|v| v.trip_id == trip_id));
+
+    // Propaga el último retraso conocido a las paradas siguientes.
+    let mut delay = trip_rt.and_then(|t| t.delay);
+    if let Some(t) = trip_rt {
+        // Si hay un retraso por parada, se aplica desde esa parada en adelante.
+        let first_specific = stops
+            .iter()
+            .position(|s| t.stops.get(&s.stop_id).is_some_and(|x| x.0.is_some()));
+        for (i, s) in stops.iter_mut().enumerate() {
+            if let Some((Some(d), _)) = t.stops.get(&s.stop_id) {
+                delay = Some(*d);
+            }
+            if first_specific.is_none_or(|f| i >= f) {
+                if let Some(d) = delay {
+                    s.estimated_arrival = Some(s.scheduled_arrival + d);
+                    s.estimated_departure = Some(s.scheduled_departure + d);
+                }
+            }
+        }
+    }
+
+    let vehicle_idx = vehicle
+        .and_then(|v| v.stop_id.as_deref())
+        .and_then(|sid| stops.iter().position(|s| s.stop_id == sid));
+    match (vehicle, vehicle_idx) {
+        (Some(v), Some(idx)) => {
+            let at = v.status.as_deref() == Some("STOPPED_AT");
+            for (i, s) in stops.iter_mut().enumerate() {
+                s.status = match i.cmp(&idx) {
+                    std::cmp::Ordering::Less => StopStatus::Passed,
+                    std::cmp::Ordering::Equal if at => StopStatus::AtStop,
+                    std::cmp::Ordering::Equal => StopStatus::Next,
+                    std::cmp::Ordering::Greater => StopStatus::Upcoming,
+                };
+            }
+        }
+        _ => {
+            let mut next_marked = false;
+            for s in &mut stops {
+                let dep = s.estimated_departure.unwrap_or(s.scheduled_departure);
+                let arr = s.estimated_arrival.unwrap_or(s.scheduled_arrival);
+                s.status = if dep < now {
+                    StopStatus::Passed
+                } else if arr <= now {
+                    next_marked = true;
+                    StopStatus::AtStop
+                } else if !next_marked {
+                    next_marked = true;
+                    StopStatus::Next
+                } else {
+                    StopStatus::Upcoming
+                };
+            }
+        }
+    }
+
+    Ok(TripDetails {
+        feed_id: feed.to_string(),
+        trip_id: trip_id.to_string(),
+        service_date: sdate,
+        train_number: train_number(feed, trip_id, rc.trip_short.as_deref()),
+        mode: catalog::mode_for(fmode, rc.route_type),
+        line: rc.line,
+        line_name: rc.line_name,
+        color: rc.color,
+        text_color: rc.text_color,
+        headsign: rc.headsign,
+        delay_secs: delay.or(trip_rt.and_then(|t| t.delay)),
+        cancelled: trip_rt.is_some_and(|t| t.cancelled),
+        realtime: trip_rt.is_some() || vehicle.is_some(),
+        stops,
+        vehicle: vehicle.map(|v| VehicleState {
+            lat: v.lat,
+            lon: v.lon,
+            bearing: v.bearing,
+            status: v.status.clone(),
+            stop_id: v.stop_id.clone(),
+            updated: v.timestamp,
+        }),
+    })
+}
+
+/// Trenes circulando ahora, enriquecidos con los horarios si están descargados.
+pub fn live_trains(
+    conn: &Connection,
+    network: RailNetwork,
+    rt: &RtSnapshot,
+) -> Result<Vec<LiveTrain>> {
+    let feed = network.feed_id();
+    let mut info = conn.prepare_cached(
+        "SELECT r.short_name, r.color, r.text_color, t.short_name,
+            (SELECT s.name FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+               WHERE x.feed = t.feed AND x.trip_id = t.trip_id ORDER BY x.seq ASC LIMIT 1),
+            COALESCE(t.headsign, (SELECT s.name FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+               WHERE x.feed = t.feed AND x.trip_id = t.trip_id ORDER BY x.seq DESC LIMIT 1))
+         FROM trips t JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
+         WHERE t.feed = ?1 AND t.trip_id = ?2",
+    )?;
+    let mut stop_name =
+        conn.prepare_cached("SELECT name FROM stops WHERE feed = ?1 AND stop_id = ?2")?;
+    let mut out = Vec::with_capacity(rt.vehicles.len());
+    for v in &rt.vehicles {
+        type Info = (
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        );
+        let row: Option<Info> = info
+            .query_row(params![feed, v.trip_id], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            })
+            .optional()?;
+        let label = v.label.as_deref().unwrap_or("");
+        let label_line = label
+            .split('-')
+            .next()
+            .filter(|l| l.chars().any(|c| c.is_ascii_alphabetic()))
+            .map(str::to_string);
+        let has_schedule = row.is_some();
+        let (line, color, text_color, short, origin, dest) = row.unwrap_or_default();
+        let sname = match &v.stop_id {
+            Some(s) => stop_name
+                .query_row(params![feed, s], |r| r.get::<_, String>(0))
+                .optional()?,
+            None => None,
+        };
+        let trip = rt.trips.get(&v.trip_id);
+        out.push(LiveTrain {
+            network,
+            trip_id: v.trip_id.clone(),
+            train_number: train_number(feed, &v.trip_id, short.as_deref())
+                .or_else(|| v.vehicle_id.clone()),
+            line: line.or(label_line).unwrap_or_else(|| match network {
+                RailNetwork::Cercanias => "Cercanías".into(),
+                RailNetwork::LargaDistancia => "Renfe".into(),
+            }),
+            color,
+            text_color,
+            lat: v.lat,
+            lon: v.lon,
+            bearing: v.bearing,
+            status: v.status.clone(),
+            stop_id: v.stop_id.clone(),
+            stop_name: sname,
+            origin,
+            destination: dest,
+            delay_secs: trip.and_then(|t| t.delay),
+            platform: platform_from_label(label),
+            updated: v.timestamp,
+            has_schedule,
+        });
+    }
+    out.sort_by(|a, b| {
+        natural_key(&a.line)
+            .cmp(&natural_key(&b.line))
+            .then(a.train_number.cmp(&b.train_number))
+    });
+    Ok(out)
+}
+
+pub fn alerts(network: RailNetwork, rt: &RtSnapshot, now: i64) -> Vec<ServiceAlert> {
+    rt.alerts
+        .iter()
+        .filter(|a| a.start.is_none_or(|s| s <= now + 86_400) && a.end.is_none_or(|e| e >= now))
+        .map(|a| ServiceAlert {
+            id: a.id.clone(),
+            network,
+            header: a.header.clone(),
+            description: a.description.clone(),
+            start: a.start,
+            end: a.end,
+            stop_ids: a.stop_ids.clone(),
+            route_ids: a.route_ids.clone(),
+            trip_ids: a.trip_ids.clone(),
+        })
+        .collect()
+}

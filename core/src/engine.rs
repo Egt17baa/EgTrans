@@ -1,0 +1,365 @@
+//! Fachada principal expuesta a Kotlin mediante UniFFI.
+
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::BufWriter;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use rusqlite::{Connection, params};
+
+use crate::catalog::{self, FeedInfo, RealtimeKind};
+use crate::emt::{self, BusArrival, EmtCredentials};
+use crate::error::{CoreError, Result};
+use crate::http::Http;
+use crate::import::{self, ImportStats};
+use crate::model::*;
+use crate::queries;
+use crate::realtime::{self, RtSnapshot};
+use crate::timeutil::{date_to_int, local_date, now_epoch};
+
+/// Segundos durante los que se reutiliza una lectura de tiempo real.
+const RT_TTL: i64 = 20;
+
+/// Avisos de progreso de la descarga e importación.
+#[uniffi::export(callback_interface)]
+pub trait SyncListener: Send + Sync {
+    fn on_progress(&self, stage: String, done: u64, total: u64);
+}
+
+#[derive(uniffi::Object)]
+pub struct EgTrans {
+    data_dir: PathBuf,
+    conn: Mutex<Connection>,
+    http: Http,
+    rt: Mutex<HashMap<RailNetwork, RtSnapshot>>,
+    emt_token: Mutex<Option<(String, i64)>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn now() -> i64 {
+    now_epoch()
+}
+
+impl EgTrans {
+    fn db_path(&self) -> PathBuf {
+        self.data_dir.join("egtrans.sqlite")
+    }
+
+    /// Instantánea de tiempo real; ante un fallo de red devuelve la última
+    /// buena (si la hay) para no dejar la pantalla vacía.
+    fn snapshot(&self, network: RailNetwork, force: bool) -> Result<RtSnapshot> {
+        let t = now();
+        if !force {
+            if let Some(s) = lock(&self.rt).get(&network) {
+                if t - s.fetched_at < RT_TTL {
+                    return Ok(s.clone());
+                }
+            }
+        }
+        let mut snap = RtSnapshot {
+            fetched_at: t,
+            ..Default::default()
+        };
+        let mut last_err = None;
+        let mut ok = 0;
+        for url in network.urls() {
+            match self
+                .http
+                .get_string(url, Duration::from_secs(25))
+                .and_then(|b| realtime::parse(&b))
+            {
+                Ok(msg) => {
+                    snap.merge(msg);
+                    ok += 1;
+                }
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if ok == 0 {
+            if let Some(old) = lock(&self.rt).get(&network) {
+                return Ok(old.clone());
+            }
+            return Err(last_err.unwrap_or_else(|| CoreError::data("sin datos")));
+        }
+        lock(&self.rt).insert(network, snap.clone());
+        Ok(snap)
+    }
+
+    fn import_file(
+        &self,
+        feed_id: &str,
+        path: &std::path::Path,
+        days_ahead: u32,
+        listener: &dyn SyncListener,
+    ) -> Result<ImportStats> {
+        catalog::find(feed_id).ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
+        let file = std::io::BufReader::with_capacity(1 << 20, File::open(path)?);
+        // Conexión propia: las consultas de la interfaz siguen funcionando
+        // mientras dura la importación (modo WAL).
+        let mut conn = crate::db::open(&self.db_path())?;
+        let progress = |stage: &str, done: u64, total: u64| {
+            listener.on_progress(stage.to_string(), done, total)
+        };
+        let stats = import::import_zip(
+            &mut conn,
+            feed_id,
+            file,
+            local_date(now()),
+            days_ahead,
+            &progress,
+        )?;
+        listener.on_progress("listo".into(), 1, 1);
+        Ok(stats)
+    }
+}
+
+#[uniffi::export]
+impl EgTrans {
+    /// `data_dir`: carpeta privada de la app (`Context.filesDir`).
+    #[uniffi::constructor]
+    pub fn new(data_dir: String) -> Result<Arc<Self>> {
+        let data_dir = PathBuf::from(data_dir);
+        std::fs::create_dir_all(&data_dir)?;
+        let conn = crate::db::open(&data_dir.join("egtrans.sqlite"))?;
+        Ok(Arc::new(Self {
+            data_dir,
+            conn: Mutex::new(conn),
+            http: Http::new(),
+            rt: Mutex::new(HashMap::new()),
+            emt_token: Mutex::new(None),
+        }))
+    }
+
+    /// Catálogo de fuentes con su estado de descarga.
+    pub fn feeds(&self) -> Result<Vec<FeedInfo>> {
+        let conn = lock(&self.conn);
+        let mut st =
+            conn.prepare("SELECT imported_at, approx_calendar FROM feeds WHERE feed = ?1")?;
+        catalog::FEEDS
+            .iter()
+            .map(|f| {
+                let mut info = f.info();
+                if let Ok((at, approx)) =
+                    st.query_row([f.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)))
+                {
+                    info.installed = true;
+                    info.imported_at = Some(at);
+                    info.approximate_calendar = approx;
+                }
+                Ok(info)
+            })
+            .collect()
+    }
+
+    /// Descarga e importa un feed. Operación larga: llamar fuera del hilo principal.
+    pub fn sync_feed(
+        &self,
+        feed_id: String,
+        nap_api_key: Option<String>,
+        days_ahead: u32,
+        listener: Box<dyn SyncListener>,
+    ) -> Result<ImportStats> {
+        let def = catalog::find(&feed_id)
+            .ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
+        let key = nap_api_key.filter(|k| !k.trim().is_empty());
+        if def.requires_nap_key && key.is_none() {
+            return Err(CoreError::Auth {
+                msg: "este feed requiere una clave gratuita del Punto de Acceso Nacional (nap.transportes.gob.es)".into(),
+            });
+        }
+        let tmp = self.data_dir.join(format!("{feed_id}.download"));
+        {
+            let mut out = BufWriter::new(File::create(&tmp)?);
+            let headers: Vec<(&str, &str)> = match (&key, def.requires_nap_key) {
+                (Some(k), true) => vec![("ApiKey", k.as_str())],
+                _ => vec![],
+            };
+            let res = self
+                .http
+                .download(def.url, &headers, &mut out, |done, total| {
+                    listener.on_progress("descargando".into(), done, total)
+                });
+            if let Err(e) = res {
+                drop(out);
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        }
+        let res = self.import_file(&feed_id, &tmp, days_ahead, listener.as_ref());
+        let _ = std::fs::remove_file(&tmp);
+        res
+    }
+
+    /// Importa un ZIP GTFS ya descargado (útil para pruebas o uso sin conexión).
+    pub fn import_feed_file(
+        &self,
+        feed_id: String,
+        path: String,
+        days_ahead: u32,
+        listener: Box<dyn SyncListener>,
+    ) -> Result<ImportStats> {
+        self.import_file(
+            &feed_id,
+            std::path::Path::new(&path),
+            days_ahead,
+            listener.as_ref(),
+        )
+    }
+
+    pub fn delete_feed(&self, feed_id: String) -> Result<()> {
+        let conn = lock(&self.conn);
+        conn.execute_batch("BEGIN")?;
+        crate::db::delete_feed(&conn, &feed_id)?;
+        conn.execute_batch("COMMIT")?;
+        Ok(())
+    }
+
+    /// Fecha del final de la ventana de horarios importada (AAAAMMDD) para
+    /// avisar al usuario de que debe actualizar.
+    pub fn feed_window_end(&self, feed_id: String) -> Result<Option<i64>> {
+        let conn = lock(&self.conn);
+        let mut st = conn.prepare("SELECT window_end FROM feeds WHERE feed = ?1")?;
+        Ok(st.query_row(params![feed_id], |r| r.get(0)).ok())
+    }
+
+    pub fn search_stops(&self, query: String, limit: u32) -> Result<Vec<StopInfo>> {
+        queries::search_stops(&lock(&self.conn), &query, limit)
+    }
+
+    pub fn nearby_stops(
+        &self,
+        lat: f64,
+        lon: f64,
+        radius_m: f64,
+        limit: u32,
+    ) -> Result<Vec<StopInfo>> {
+        queries::nearby_stops(&lock(&self.conn), lat, lon, radius_m, limit)
+    }
+
+    pub fn stop(&self, feed_id: String, stop_id: String) -> Result<StopInfo> {
+        queries::get_stop(&lock(&self.conn), &feed_id, &stop_id)
+    }
+
+    /// Próximas salidas de una parada, con retrasos de Renfe si los hay.
+    pub fn departures(
+        &self,
+        feed_id: String,
+        stop_id: String,
+        limit: u32,
+        horizon_minutes: u32,
+    ) -> Result<Vec<Departure>> {
+        let rt = RailNetwork::for_feed(&feed_id).and_then(|n| self.snapshot(n, false).ok());
+        queries::departures(
+            &lock(&self.conn),
+            &feed_id,
+            &stop_id,
+            now(),
+            limit,
+            i64::from(horizon_minutes) * 60,
+            rt.as_ref(),
+        )
+    }
+
+    /// Recorrido completo de un viaje con horas estimadas y posición.
+    pub fn trip_details(
+        &self,
+        feed_id: String,
+        trip_id: String,
+        service_date: Option<i64>,
+    ) -> Result<TripDetails> {
+        let rt = RailNetwork::for_feed(&feed_id).and_then(|n| self.snapshot(n, false).ok());
+        queries::trip_details(
+            &lock(&self.conn),
+            &feed_id,
+            &trip_id,
+            service_date,
+            now(),
+            rt.as_ref(),
+        )
+    }
+
+    /// Trenes de Renfe circulando ahora mismo.
+    pub fn live_trains(&self, network: RailNetwork, force_refresh: bool) -> Result<Vec<LiveTrain>> {
+        let snap = self.snapshot(network, force_refresh)?;
+        queries::live_trains(&lock(&self.conn), network, &snap)
+    }
+
+    /// Avisos e incidencias vigentes (ascensores, obras, alteraciones...).
+    pub fn alerts(&self, network: RailNetwork) -> Result<Vec<ServiceAlert>> {
+        let snap = self.snapshot(network, false)?;
+        Ok(queries::alerts(network, &snap, now()))
+    }
+
+    /// Hora (epoch) de los datos de tiempo real más recientes.
+    pub fn realtime_timestamp(&self, network: RailNetwork) -> Option<i64> {
+        lock(&self.rt)
+            .get(&network)
+            .map(|s| s.feed_timestamp.unwrap_or(s.fetched_at))
+    }
+
+    /// Llegadas en tiempo real a una parada de la EMT (código de parada).
+    pub fn emt_arrivals(
+        &self,
+        credentials: EmtCredentials,
+        stop_code: String,
+    ) -> Result<Vec<BusArrival>> {
+        let stop_code: String = stop_code.chars().filter(char::is_ascii_digit).collect();
+        if stop_code.is_empty() {
+            return Err(CoreError::data("código de parada EMT no válido"));
+        }
+        for attempt in 0..2 {
+            let token = self.emt_token(&credentials, attempt > 0)?;
+            let url = format!(
+                "{}/v2/transport/busemtmad/stops/{stop_code}/arrives/",
+                emt::BASE
+            );
+            let body = emt::arrivals_body(&date_to_int(local_date(now())).to_string());
+            let v = self
+                .http
+                .post_json(&url, &[("accessToken", token.as_str())], &body)?;
+            match emt::parse_arrivals(&v) {
+                Err(CoreError::Auth { .. }) if attempt == 0 => continue,
+                other => return other,
+            }
+        }
+        unreachable!("el bucle siempre retorna")
+    }
+
+    /// Comprueba las credenciales de MobilityLabs.
+    pub fn emt_check_credentials(&self, credentials: EmtCredentials) -> Result<()> {
+        self.emt_token(&credentials, true).map(|_| ())
+    }
+
+    /// Para que la interfaz sepa si un feed tiene tiempo real.
+    pub fn realtime_kind(&self, feed_id: String) -> RealtimeKind {
+        catalog::find(&feed_id)
+            .map(|f| f.realtime)
+            .unwrap_or(RealtimeKind::None)
+    }
+}
+
+impl EgTrans {
+    fn emt_token(&self, c: &EmtCredentials, force: bool) -> Result<String> {
+        let t = now();
+        if !force {
+            if let Some((tok, exp)) = lock(&self.emt_token).as_ref() {
+                if *exp > t + 60 {
+                    return Ok(tok.clone());
+                }
+            }
+        }
+        let headers = emt::login_headers(c)?;
+        let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let v = self
+            .http
+            .get_json(&format!("{}/v2/mobilitylabs/user/login/", emt::BASE), &h)?;
+        let (tok, ttl) = emt::parse_login(&v)?;
+        *lock(&self.emt_token) = Some((tok.clone(), t + ttl));
+        Ok(tok)
+    }
+}

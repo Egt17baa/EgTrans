@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="30" android:translateY="28">
+        <!-- Tren estilizado -->
+        <path android:fillColor="#FFFFFF"
+            android:pathData="M24,0C12,0 2,1.5 2,12v24c0,4.4 3.6,8 8,8l-4,4v2h4l6,-6h16l6,6h4v-2l-4,-4c4.4,0 8,-3.6 8,-8V12C46,1.5 36,0 24,0zM12,38c-2.2,0 -4,-1.8 -4,-4s1.8,-4 4,-4 4,1.8 4,4 -1.8,4 -4,4zM21,20H8V10h13v10zM36,38c-2.2,0 -4,-1.8 -4,-4s1.8,-4 4,-4 4,1.8 4,4 -1.8,4 -4,4zM40,20H27V10h13v10z"/>
+    </group>
+</vector>

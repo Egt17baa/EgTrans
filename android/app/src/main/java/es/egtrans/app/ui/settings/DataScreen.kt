@@ -1,0 +1,251 @@
+package es.egtrans.app.ui.settings
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import es.egtrans.app.BuildConfig
+import es.egtrans.app.data.Repository
+import es.egtrans.app.data.SettingsStore
+import es.egtrans.app.data.userMessage
+import es.egtrans.app.ui.common.modeIcon
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.launch
+import uniffi.egtrans_core.FeedInfo
+import uniffi.egtrans_core.coreVersion
+
+private data class Progress(val stage: String, val fraction: Float?)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var feeds by remember { mutableStateOf<List<FeedInfo>>(emptyList()) }
+    val progress = remember { mutableStateMapOf<String, Progress>() }
+    val errors = remember { mutableStateMapOf<String, String>() }
+    val days by settings.daysAhead.collectAsState(initial = 3)
+
+    suspend fun reload() { feeds = runCatching { repo.feeds() }.getOrDefault(emptyList()) }
+    LaunchedEffect(Unit) { reload() }
+
+    fun sync(f: FeedInfo) = scope.launch {
+        errors.remove(f.id)
+        progress[f.id] = Progress("conectando", null)
+        runCatching {
+            repo.syncFeed(f.id) { stage, frac -> progress[f.id] = Progress(stage, frac) }
+        }.onFailure { errors[f.id] = it.userMessage() }
+        progress.remove(f.id)
+        reload()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text("Datos y ajustes") })
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(
+                "Los horarios se descargan directamente de las fuentes oficiales de datos abiertos y se guardan en el móvil. " +
+                    "El tiempo real se consulta cada vez que abres una pantalla. No hay servidor intermedio.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            feeds.forEach { f ->
+                FeedCard(f, progress[f.id], errors[f.id], onSync = { sync(f) }, onDelete = {
+                    scope.launch { runCatching { repo.deleteFeed(f.id) }; reload() }
+                })
+            }
+            Card {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Días de horarios a guardar: $days", style = MaterialTheme.typography.titleSmall)
+                    Slider(value = days.toFloat(), onValueChange = { scope.launch { settings.setDaysAhead(it.toInt()) } }, valueRange = 1f..14f, steps = 12)
+                    Text("Más días ocupan más espacio. Actualiza los datos con regularidad.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            EmtCard(repo, settings)
+            NapCard(settings)
+            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }, onOpenLicenses = onOpenLicenses)
+        }
+    }
+}
+
+private val DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+
+@Composable
+private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Unit, onDelete: () -> Unit) {
+    Card {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(modeIcon(f.mode), null)
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        listOfNotNull(
+                            f.operator,
+                            "≈${f.approxSizeMb} MB",
+                            if (f.realtime != uniffi.egtrans_core.RealtimeKind.NONE) "tiempo real" else null,
+                            if (f.requiresNapKey) "requiere clave NAP" else null,
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+                if (p == null) {
+                    IconButton(onClick = onSync) {
+                        if (f.installed) Icon(Icons.Filled.Refresh, "Actualizar") else Icon(Icons.Filled.CloudDownload, "Descargar")
+                    }
+                    if (f.installed) IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Borrar") }
+                }
+            }
+            f.importedAt?.let {
+                Text(
+                    "Actualizado: " + DATE_FMT.format(Instant.ofEpochSecond(it).atZone(es.egtrans.app.ui.common.MADRID)),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+            if (f.approximateCalendar) {
+                Text(
+                    "Aviso: la fuente publica un calendario caducado; los horarios se aproximan por día de la semana.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            if (p != null) {
+                Text(p.stage.replaceFirstChar { it.uppercase() } + "…", style = MaterialTheme.typography.labelSmall)
+                if (p.fraction != null) LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            Text(f.attribution + " · " + f.license, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun EmtCard(repo: Repository, settings: SettingsStore) {
+    val scope = rememberCoroutineScope()
+    val savedEmail by settings.emtEmail.collectAsState(initial = "")
+    val has by settings.hasEmtCredentials.collectAsState(initial = false)
+    var email by remember(savedEmail) { mutableStateOf(savedEmail) }
+    var password by remember { mutableStateOf("") }
+    var clientId by remember { mutableStateOf("") }
+    var passKey by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    Card {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("EMT Madrid: llegadas en tiempo real", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "La EMT exige una cuenta gratuita de MobilityLabs (mobilitylabs.emtmadrid.es). Tus credenciales se cifran " +
+                    "con el Keystore de Android y solo se envían a la EMT.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(email, { email = it }, label = { Text("Correo") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+            OutlinedTextField(password, { password = it }, label = { Text(if (has) "Contraseña (guardada)" else "Contraseña") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+            Text("O, si eres desarrollador, X-ClientId y passKey:", style = MaterialTheme.typography.labelSmall)
+            OutlinedTextField(clientId, { clientId = it }, label = { Text("X-ClientId") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(passKey, { passKey = it }, label = { Text("passKey") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    scope.launch {
+                        settings.saveEmt(email, password, clientId, passKey)
+                        password = ""; passKey = ""
+                        status = runCatching { repo.checkEmt() }.fold({ "Cuenta verificada correctamente." }, { it.userMessage() })
+                    }
+                }) { Text("Guardar y comprobar") }
+                if (has) OutlinedButton(onClick = { scope.launch { settings.saveEmt("", "", "", ""); email = ""; status = "Credenciales borradas." } }) {
+                    Text("Borrar")
+                }
+            }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun NapCard(settings: SettingsStore) {
+    val scope = rememberCoroutineScope()
+    val has by settings.hasNapKey.collectAsState(initial = false)
+    var key by remember { mutableStateOf("") }
+    Card {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Punto de Acceso Nacional (OUIGO y otros)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Algunos operadores (OUIGO, iryo…) solo publican sus horarios en nap.transportes.gob.es, que pide una clave " +
+                    "gratuita. No publican posición en tiempo real.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(key, { key = it }, label = { Text(if (has) "Clave guardada (escribe para cambiarla)" else "Clave API del NAP") },
+                singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { scope.launch { settings.saveNapKey(key); key = "" } }, enabled = key.isNotBlank()) { Text("Guardar") }
+                if (has) TextButton(onClick = { scope.launch { settings.saveNapKey("") } }) { Text("Borrar clave") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutCard(onOpen: (String) -> Unit, onOpenLicenses: () -> Unit) {
+    Card {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Acerca de EgTrans", style = MaterialTheme.typography.titleSmall)
+            Text("Versión ${BuildConfig.VERSION_NAME} · núcleo ${coreVersion()}", style = MaterialTheme.typography.bodySmall)
+            Text(
+                "Software libre bajo licencia MIT o Apache-2.0, a tu elección. App independiente: no está afiliada a Renfe, " +
+                    "ADIF, CRTM, Metro de Madrid, EMT ni a ningún operador. Los datos pueden contener errores o retrasos; " +
+                    "consulta siempre la información oficial.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                "Datos de transporte: Origen de los datos: Renfe Operadora · Powered by CRTM · Powered by EMT de Madrid · " +
+                    "Powered by MITRAMS. Datos explotados (procesados) por EgTrans a partir de los originales.\n" +
+                    "Mapas: © OpenMapTiles · Data from OpenStreetMap (ODbL) · teselas de OpenFreeMap · motor MapLibre.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton(onClick = onOpenLicenses) { Text("Licencias de código abierto") }
+            TextButton(onClick = { onOpen("https://github.com/Egt17baa/EgTrans/blob/main/DATA_SOURCES.md") }) { Text("Fuentes de datos y condiciones de uso") }
+            TextButton(onClick = { onOpen("https://github.com/Egt17baa/EgTrans/blob/main/PRIVACY.md") }) { Text("Política de privacidad") }
+            TextButton(onClick = { onOpen("https://www.openstreetmap.org/copyright") }) { Text("© OpenStreetMap") }
+        }
+    }
+}

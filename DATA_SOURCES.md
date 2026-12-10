@@ -1,0 +1,48 @@
+# Fuentes de datos y condiciones de reutilización
+
+EgTrans **no aloja ni redistribuye** datos de transporte. Cada dispositivo
+descarga los datos directamente de la fuente oficial y los procesa en local
+(se importan a SQLite y se combinan con el tiempo real). Por eso, a efectos de
+las licencias, la app muestra **datos explotados** (procesados), no datos en
+bruto.
+
+Condiciones revisadas el 10/12/2026. Vuelve a revisarlas antes de cada
+publicación: los portales pueden cambiarlas.
+
+| Fuente | Qué datos | Condiciones | Atribución que muestra la app |
+|---|---|---|---|
+| **Renfe** — [data.renfe.com](https://data.renfe.com) ([aviso legal](https://data.renfe.com/legal)) | Horarios GTFS de Cercanías y de AV/LD/MD; tiempo real GTFS-RT (posiciones, retrasos, avisos) | Reutilización comercial y no comercial permitida, sin "compartir igual". Hay que citar la fuente y la fecha de última actualización, no desnaturalizar la información ni dar a entender patrocinio. Sin garantía. Ley 37/2007 y RD 1495/2011. | «Origen de los datos: Renfe Operadora» + hora de actualización |
+| **CRTM** — [Licencia de datos abiertos](https://www.crtm.es/licencia-de-uso/) | GTFS de Metro, Metro Ligero (incl. Tranvía de Parla), EMT, interurbanos y urbanos | Comercial y no comercial permitido. Al **compartir los datos** hay que usar la misma licencia; las obras derivadas que aportan valor pueden licenciarse libremente. Hay que citar al CRTM indicando si los datos son en bruto o explotados («Powered by CRTM» con enlace a crtm.es en apps). No se puede sugerir patrocinio del CRTM. Hay que mantener los metadatos y la información actualizada. Sin garantía. Ley española, tribunales de Madrid. | «Powered by CRTM (www.crtm.es) · datos explotados» |
+| **EMT Madrid** — [MobilityLabs, términos de uso](https://mobilitylabs.emtmadrid.es/sip/terms-of-use) | Llegadas en tiempo real (API) | Datos estáticos libres. Los **datos dinámicos** requieren un **identificador personal** que el usuario debe mantener confidencial; EMT puede bloquearlo si hay abuso. Atribución «Powered by EMT de Madrid». Las marcas y logotipos son de EMT (la app no los usa). Al terminar la relación hay que borrar los datos cedidos. | «Powered by EMT de Madrid» |
+| **NAP (MITRAMS)** — [Licencia de datos](https://nap.transportes.gob.es/licencia-datos) | GTFS de OUIGO (opcional, con clave del usuario) | Igual que el CRTM («Powered by MITRAMS», datos en bruto o explotados). Si el conjunto tiene una licencia propia del operador, **se aplica la más restrictiva**. | «Powered by MITRAMS (www.transportes.gob.es) · datos explotados» |
+| **OpenFreeMap / OpenStreetMap** — [términos](https://openfreemap.org/tos/) | Teselas del mapa base | Uso comercial permitido, sin límites de visualización. Atribución obligatoria: «© OpenMapTiles» y «Data from OpenStreetMap» (MapLibre la muestra con el botón ⓘ). Peticiones servidas a través de Cloudflare. Ley húngara. | Botón de atribución de MapLibre + «Acerca de» |
+
+## Decisiones de diseño que se derivan
+
+1. **Cada usuario usa su propia cuenta de EMT MobilityLabs.** Los términos
+   piden que el identificador sea personal y confidencial, así que la app no
+   incluye ninguna clave compartida. Las credenciales se cifran con el Android
+   Keystore y solo se envían a `openapi.emtmadrid.es`.
+2. **La clave del NAP también es del usuario**, por la misma razón.
+3. **Sin redistribución de datos.** No hay servidor ni copia de los ficheros
+   GTFS en el repositorio ni en el APK, así que no se activa el "compartir
+   igual" de CRTM/NAP. Si en el futuro se ofrece una descarga de datos
+   procesados (p. ej. un mirror), habrá que publicarla con la misma licencia.
+4. **Al borrar un conjunto de datos** en «Datos» se eliminan todas sus filas de
+   la base local, para cumplir el deber de borrado al terminar el uso (EMT).
+5. **Información actualizada:** la app indica la fecha de importación de cada
+   conjunto, avisa cuando el calendario publicado está caducado y refresca el
+   tiempo real cada 20–30 s.
+6. **Sin logotipos ni sugerencia de patrocinio.** Solo se usan nombres de
+   operadores y colores de línea de forma descriptiva, con un aviso de que la
+   app no está afiliada a ningún operador.
+
+## Fuentes no incluidas y por qué
+
+- **ADIF:** no publica una API abierta de circulaciones en tiempo real. La
+  posición de los trenes de Renfe llega por el GTFS-RT de Renfe.
+- **OUIGO e iryo (tiempo real):** no publican posición ni retrasos abiertos.
+  Los horarios de OUIGO están en el NAP. Para iryo hay que localizar su
+  conjunto en el NAP y añadirlo al catálogo (`core/src/catalog.rs`).
+- **Metro de Madrid y CRTM (tiempo real):** no hay un servicio abierto de
+  tiempos de paso; la app usa los horarios y las frecuencias publicadas.
