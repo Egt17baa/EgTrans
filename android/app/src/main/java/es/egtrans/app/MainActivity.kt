@@ -5,6 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Place
@@ -13,11 +17,17 @@ import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -30,7 +40,11 @@ import es.egtrans.app.ui.settings.DataScreen
 import es.egtrans.app.ui.settings.LicensesScreen
 import es.egtrans.app.ui.stops.StopScreen
 import es.egtrans.app.ui.stops.StopsScreen
+import es.egtrans.app.ui.theme.Aurora
+import es.egtrans.app.ui.theme.AuroraBackground
 import es.egtrans.app.ui.theme.EgTransTheme
+import es.egtrans.app.ui.theme.GlassBox
+import es.egtrans.app.ui.theme.LocalHazeState
 import es.egtrans.app.ui.trip.TripScreen
 
 class MainActivity : ComponentActivity() {
@@ -61,10 +75,18 @@ private fun AppRoot(app: EgTransApp) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val current = entry?.destination?.route
+    val haze = rememberHazeState()
+    Box(Modifier.fillMaxSize()) {
+    AuroraBackground(Modifier.fillMaxSize().hazeSource(haze))
+    CompositionLocalProvider(LocalHazeState provides haze) {
     Scaffold(
+        containerColor = Color.Transparent,
+        contentColor = Color.White,
         bottomBar = {
             if (tabs.any { it.route == current }) {
-                NavigationBar {
+                // Barra de pestañas flotante de cristal.
+                GlassBox(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
                     tabs.forEach { t ->
                         NavigationBarItem(
                             selected = current == t.route,
@@ -77,8 +99,16 @@ private fun AppRoot(app: EgTransApp) {
                             },
                             icon = { Icon(t.icon, contentDescription = null) },
                             label = { Text(t.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = Color.White,
+                                selectedTextColor = Aurora.pink,
+                                indicatorColor = Aurora.pink.copy(alpha = 0.45f),
+                                unselectedIconColor = Color.White.copy(alpha = 0.7f),
+                                unselectedTextColor = Color.White.copy(alpha = 0.7f),
+                            ),
                         )
                     }
+                }
                 }
             }
         },
@@ -123,5 +153,7 @@ private fun AppRoot(app: EgTransApp) {
                 )
             }
         }
+    }
+    }
     }
 }

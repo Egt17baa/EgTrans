@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import uniffi.egtrans_core.StopInfo
 import kotlin.coroutines.resume
+import es.egtrans.app.ui.theme.glassRow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,11 +146,10 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
                 item { SectionTitle("Favoritas") }
                 items(favorites, key = { "fav:${it.feedId}:${it.stopId}" }) { f ->
                     ListItem(
-                        modifier = Modifier.clickable { onOpenStop(f.feedId, f.stopId) },
+                        modifier = Modifier.glassRow().clickable { onOpenStop(f.feedId, f.stopId) },
                         leadingContent = { Icon(Icons.Filled.Star, null, tint = MaterialTheme.colorScheme.primary) },
                         headlineContent = { Text(f.name) },
                     )
-                    HorizontalDivider()
                 }
             }
             if (results.isNotEmpty()) item { SectionTitle(title ?: "") }
@@ -170,7 +169,7 @@ private fun SectionTitle(t: String) {
 @Composable
 private fun StopRow(s: StopInfo, onClick: () -> Unit) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.glassRow().clickable(onClick = onClick),
         leadingContent = { Icon(modeIcon(s.mode), contentDescription = modeName(s.mode)) },
         headlineContent = { Text(s.name) },
         supportingContent = {
@@ -187,7 +186,6 @@ private fun StopRow(s: StopInfo, onClick: () -> Unit) {
             }
         },
     )
-    HorizontalDivider()
 }
 
 private fun hasLocationPermission(c: Context) =

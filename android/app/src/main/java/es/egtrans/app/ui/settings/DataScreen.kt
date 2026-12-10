@@ -15,7 +15,6 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +52,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.coreVersion
+import es.egtrans.app.ui.theme.GlassCard
 
 private data class Progress(val stage: String, val fraction: Float?)
 
@@ -92,7 +92,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                     scope.launch { runCatching { repo.deleteFeed(f.id) }; reload() }
                 })
             }
-            Card {
+            GlassCard {
                 Column(Modifier.padding(12.dp)) {
                     Text("Días de horarios a guardar: $days", style = MaterialTheme.typography.titleSmall)
                     Slider(value = days.toFloat(), onValueChange = { scope.launch { settings.setDaysAhead(it.toInt()) } }, valueRange = 1f..14f, steps = 12)
@@ -110,7 +110,7 @@ private val DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 @Composable
 private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Unit, onDelete: () -> Unit) {
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(modeIcon(f.mode), null)
@@ -167,7 +167,7 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
     var clientId by remember { mutableStateOf("") }
     var passKey by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("EMT Madrid: llegadas en tiempo real", style = MaterialTheme.typography.titleSmall)
             Text(
@@ -206,7 +206,7 @@ private fun NapCard(settings: SettingsStore) {
     val scope = rememberCoroutineScope()
     val has by settings.hasNapKey.collectAsState(initial = false)
     var key by remember { mutableStateOf("") }
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Punto de Acceso Nacional (OUIGO y otros)", style = MaterialTheme.typography.titleSmall)
             Text(
@@ -226,7 +226,7 @@ private fun NapCard(settings: SettingsStore) {
 
 @Composable
 private fun AboutCard(onOpen: (String) -> Unit, onOpenLicenses: () -> Unit) {
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Acerca de EgTrans", style = MaterialTheme.typography.titleSmall)
             Text("Versión ${BuildConfig.VERSION_NAME} · núcleo ${coreVersion()}", style = MaterialTheme.typography.bodySmall)
