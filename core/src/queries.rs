@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use chrono::Duration;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter, types::Value};
 
 use crate::catalog::{self, TransportMode};
@@ -11,7 +10,7 @@ use crate::error::{CoreError, Result};
 use crate::model::*;
 use crate::realtime::{RtSnapshot, VehicleRt, platform_from_label};
 use crate::text::normalize;
-use crate::timeutil::{date_to_int, from_epoch, int_to_date, service_day_base};
+use crate::timeutil::{add_days, date_to_int, int_to_date, local_date, service_day_base};
 
 fn feed_mode(feed: &str) -> TransportMode {
     catalog::find(feed)
@@ -229,13 +228,13 @@ pub fn departures(
 ) -> Result<Vec<Departure>> {
     let ids = stop_and_children(conn, feed, stop_id)?;
     let fmode = feed_mode(feed);
-    let today = from_epoch(now).date_naive();
+    let today = local_date(now);
     let vehicles: HashMap<&str, &VehicleRt> = rt
         .map(|r| r.vehicles.iter().map(|v| (v.trip_id.as_str(), v)).collect())
         .unwrap_or_default();
     let mut out: Vec<Departure> = Vec::new();
 
-    for date in [today - Duration::days(1), today] {
+    for date in [add_days(today, -1), today] {
         let base = service_day_base(date);
         let dint = date_to_int(date);
         // Una hora hacia atrás para recoger trenes con retraso.
@@ -431,7 +430,7 @@ fn guess_service_date(conn: &Connection, feed: &str, trip_id: &str, now: i64) ->
     let dates: Vec<i64> = st
         .query_map(params![feed, trip_id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
-    let today = date_to_int(from_epoch(now).date_naive());
+    let today = date_to_int(local_date(now));
     // 1) el día en el que `now` cae dentro del recorrido (con margen);
     // 2) el siguiente día con servicio; 3) el último conocido.
     let in_progress = dates.iter().copied().find(|d| {

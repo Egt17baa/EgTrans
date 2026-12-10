@@ -58,7 +58,7 @@ private data class Progress(val stage: String, val fraction: Float?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DataScreen(repo: Repository, settings: SettingsStore) {
+fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var feeds by remember { mutableStateOf<List<FeedInfo>>(emptyList()) }
@@ -101,7 +101,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore) {
             }
             EmtCard(repo, settings)
             NapCard(settings)
-            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) })
+            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }, onOpenLicenses = onOpenLicenses)
         }
     }
 }
@@ -225,7 +225,7 @@ private fun NapCard(settings: SettingsStore) {
 }
 
 @Composable
-private fun AboutCard(onOpen: (String) -> Unit) {
+private fun AboutCard(onOpen: (String) -> Unit, onOpenLicenses: () -> Unit) {
     Card {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Acerca de EgTrans", style = MaterialTheme.typography.titleSmall)
@@ -237,10 +237,13 @@ private fun AboutCard(onOpen: (String) -> Unit) {
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
-                "Mapas: © OpenStreetMap contributors (ODbL), teselas de OpenFreeMap, motor MapLibre.",
+                "Datos de transporte: Origen de los datos: Renfe Operadora · Powered by CRTM · Powered by EMT de Madrid · " +
+                    "Powered by MITRAMS. Datos explotados (procesados) por EgTrans a partir de los originales.\n" +
+                    "Mapas: © OpenMapTiles · Data from OpenStreetMap (ODbL) · teselas de OpenFreeMap · motor MapLibre.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            TextButton(onClick = { onOpen("https://github.com/Egt17baa/EgTrans/blob/main/DATA_SOURCES.md") }) { Text("Fuentes de datos y licencias") }
+            TextButton(onClick = onOpenLicenses) { Text("Licencias de código abierto") }
+            TextButton(onClick = { onOpen("https://github.com/Egt17baa/EgTrans/blob/main/DATA_SOURCES.md") }) { Text("Fuentes de datos y condiciones de uso") }
             TextButton(onClick = { onOpen("https://github.com/Egt17baa/EgTrans/blob/main/PRIVACY.md") }) { Text("Política de privacidad") }
             TextButton(onClick = { onOpen("https://www.openstreetmap.org/copyright") }) { Text("© OpenStreetMap") }
         }

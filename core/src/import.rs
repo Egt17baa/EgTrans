@@ -7,12 +7,13 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 
-use chrono::{Datelike, Duration, NaiveDate};
 use rusqlite::{Connection, params};
 
 use crate::error::{CoreError, Result};
 use crate::text::{normalize, pretty_name};
-use crate::timeutil::{date_to_int, parse_gtfs_date, parse_gtfs_time};
+use crate::timeutil::{
+    Date, add_days, date_to_int, now_epoch, parse_gtfs_date, parse_gtfs_time, weekday_index,
+};
 
 /// Avisos de progreso de la importación.
 pub trait Progress {
@@ -96,8 +97,8 @@ fn opt(s: &str) -> Option<&str> {
 /// Fechas activas por servicio dentro de [start, end].
 fn read_calendar<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
-    start: NaiveDate,
-    end: NaiveDate,
+    start: Date,
+    end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
     let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
     // Patrón semanal por servicio, para el modo aproximado.
@@ -129,10 +130,10 @@ fn read_calendar<R: Read + Seek>(
             };
             let mut d = start.max(s);
             while d <= end.min(e) {
-                if mask[d.weekday().num_days_from_monday() as usize] {
+                if mask[weekday_index(d)] {
                     active.entry(id.clone()).or_default().insert(date_to_int(d));
                 }
-                d += Duration::days(1);
+                d = add_days(d, 1);
             }
             weekly.insert(id, mask);
         }
@@ -147,8 +148,7 @@ fn read_calendar<R: Read + Seek>(
             let id = t.get(sid);
             let added = t.get(ex) == "1";
             if added {
-                added_by_weekday.entry(id.to_string()).or_default()
-                    [date.weekday().num_days_from_monday() as usize] = true;
+                added_by_weekday.entry(id.to_string()).or_default()[weekday_index(date)] = true;
             }
             if date < start || date > end {
                 continue;
@@ -172,10 +172,10 @@ fn read_calendar<R: Read + Seek>(
     for (id, mask) in weekly.into_iter().chain(added_by_weekday) {
         let mut d = start;
         while d <= end {
-            if mask[d.weekday().num_days_from_monday() as usize] {
+            if mask[weekday_index(d)] {
                 active.entry(id.clone()).or_default().insert(date_to_int(d));
             }
-            d += Duration::days(1);
+            d = add_days(d, 1);
         }
     }
     Ok((active, true))
@@ -185,13 +185,13 @@ pub fn import_zip<R: Read + Seek>(
     conn: &mut Connection,
     feed: &str,
     reader: R,
-    today: NaiveDate,
+    today: Date,
     days_ahead: u32,
     progress: &dyn Progress,
 ) -> Result<ImportStats> {
     let mut zip = zip::ZipArchive::new(reader)?;
-    let start = today - Duration::days(1);
-    let end = today + Duration::days(i64::from(days_ahead.max(1)));
+    let start = add_days(today, -1);
+    let end = add_days(today, i64::from(days_ahead.max(1)));
     let mut stats = ImportStats::default();
 
     progress.report("calendario", 0, 1);
@@ -382,7 +382,7 @@ pub fn import_zip<R: Read + Seek>(
 
     tx.execute(
         "INSERT OR REPLACE INTO feeds(feed, imported_at, window_start, window_end, approx_calendar) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![feed, chrono::Utc::now().timestamp(), date_to_int(start), date_to_int(end), approx],
+        params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx],
     )?;
     progress.report("guardando", 0, 1);
     tx.commit()?;

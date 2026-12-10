@@ -27,6 +27,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import es.egtrans.app.ui.live.LiveScreen
 import es.egtrans.app.ui.settings.DataScreen
+import es.egtrans.app.ui.settings.LicensesScreen
 import es.egtrans.app.ui.stops.StopScreen
 import es.egtrans.app.ui.stops.StopsScreen
 import es.egtrans.app.ui.theme.EgTransTheme
@@ -89,7 +90,8 @@ private fun AppRoot(app: EgTransApp) {
             composable("stops") {
                 StopsScreen(app.repository, app.settings, onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) }, onGoToData = { nav.navigate("data") })
             }
-            composable("data") { DataScreen(app.repository, app.settings) }
+            composable("data") { DataScreen(app.repository, app.settings, onOpenLicenses = { nav.navigate("licenses") }) }
+            composable("licenses") { LicensesScreen(onBack = { nav.popBackStack() }) }
             composable(
                 "stop/{feed}/{stop}",
                 arguments = listOf(navArgument("feed") { type = NavType.StringType }, navArgument("stop") { type = NavType.StringType }),

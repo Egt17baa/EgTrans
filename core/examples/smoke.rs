@@ -15,8 +15,8 @@ impl SyncListener for Print {
 }
 
 fn fmt(t: i64) -> String {
-    egtrans_core::timeutil::from_epoch(t)
-        .format("%H:%M")
+    egtrans_core::timeutil::zoned(t)
+        .strftime("%H:%M")
         .to_string()
 }
 

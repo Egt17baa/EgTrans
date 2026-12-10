@@ -2,13 +2,12 @@
 
 use std::io::{Cursor, Write};
 
-use chrono::{NaiveDate, TimeZone};
-use chrono_tz::Europe::Madrid;
 use egtrans_core::{
     StopStatus, db,
     import::import_zip,
     queries,
     realtime::{self, RtSnapshot},
+    timeutil::{Date, local_epoch},
 };
 use zip::write::SimpleFileOptions;
 
@@ -84,15 +83,12 @@ fn gtfs_zip(calendar_end: &str) -> Vec<u8> {
     buf.into_inner()
 }
 
-fn today() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()
+fn today() -> Date {
+    Date::new(2026, 12, 10).unwrap()
 }
 
-fn at(h: u32, m: u32) -> i64 {
-    Madrid
-        .with_ymd_and_hms(2026, 12, 10, h, m, 0)
-        .unwrap()
-        .timestamp()
+fn at(h: i8, m: i8) -> i64 {
+    local_epoch(today(), h, m)
 }
 
 fn setup(calendar_end: &str) -> (tempfile::TempDir, rusqlite::Connection) {
@@ -162,10 +158,7 @@ fn scheduled_departures_and_terminus() {
             .is_empty()
     );
     // Excepción del calendario: el día 11 no circula.
-    let next_day = Madrid
-        .with_ymd_and_hms(2026, 12, 11, 8, 5, 0)
-        .unwrap()
-        .timestamp();
+    let next_day = local_epoch(Date::new(2026, 12, 11).unwrap(), 8, 5);
     assert!(
         queries::departures(&conn, "renfe-cercanias", "B", next_day, 10, 3600, None)
             .unwrap()

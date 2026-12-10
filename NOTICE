@@ -1,0 +1,26 @@
+EgTrans
+Copyright (c) 2026 Los autores de EgTrans
+
+Licenciado bajo MIT OR Apache-2.0, a elección de quien lo use
+(ver LICENSE-MIT y LICENSE-APACHE).
+
+Este producto incluye software de terceros. Los avisos de copyright y los
+textos de licencia completos se generan con scripts/third_party_licenses.py y
+se distribuyen dentro de la app (Datos > Licencias de código abierto) y en
+android/app/src/main/assets/licenses/.
+
+Componentes destacados:
+- UniFFI (Mozilla) — MPL-2.0. Su código fuente está disponible en
+  https://github.com/mozilla/uniffi-rs; EgTrans no modifica sus ficheros.
+- ring — Apache-2.0 AND ISC (incluye código derivado de BoringSSL).
+- SQLite (vía rusqlite, compilado con "bundled") — dominio público.
+- webpki-roots — CDLA-Permissive-2.0 (certificados raíz de Mozilla).
+- Base de datos de zonas horarias IANA (vía jiff) — dominio público.
+- MapLibre Native para Android — BSD-2-Clause.
+- JNA — Apache-2.0 (licencia elegida de entre Apache-2.0 / LGPL-2.1+).
+- AndroidX y Jetpack Compose — Apache-2.0.
+
+Datos: EgTrans no distribuye datos de transporte. Cada dispositivo los
+descarga de las fuentes oficiales; ver DATA_SOURCES.md.
+Mapas: © OpenStreetMap contributors (ODbL), © OpenMapTiles, teselas de
+OpenFreeMap.

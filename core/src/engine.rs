@@ -17,7 +17,7 @@ use crate::import::{self, ImportStats};
 use crate::model::*;
 use crate::queries;
 use crate::realtime::{self, RtSnapshot};
-use crate::timeutil::{date_to_int, now_madrid};
+use crate::timeutil::{date_to_int, local_date, now_epoch};
 
 /// Segundos durante los que se reutiliza una lectura de tiempo real.
 const RT_TTL: i64 = 20;
@@ -42,7 +42,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn now() -> i64 {
-    now_madrid().timestamp()
+    now_epoch()
 }
 
 impl EgTrans {
@@ -109,7 +109,7 @@ impl EgTrans {
             &mut conn,
             feed_id,
             file,
-            now_madrid().date_naive(),
+            local_date(now()),
             days_ahead,
             &progress,
         )?;
@@ -318,7 +318,7 @@ impl EgTrans {
                 "{}/v2/transport/busemtmad/stops/{stop_code}/arrives/",
                 emt::BASE
             );
-            let body = emt::arrivals_body(&date_to_int(now_madrid().date_naive()).to_string());
+            let body = emt::arrivals_body(&date_to_int(local_date(now())).to_string());
             let v = self
                 .http
                 .post_json(&url, &[("accessToken", token.as_str())], &body)?;

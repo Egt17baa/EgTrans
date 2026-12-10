@@ -123,7 +123,8 @@ fun LiveScreen(repo: Repository, onOpenTrip: (String, String) -> Unit, onGoToDat
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                 )
                 Text(
-                    "${shown.size} trenes circulando" + (updated?.let { " · actualizado ${hhmm(it)}" } ?: ""),
+                    "${shown.size} trenes circulando" + (updated?.let { " · actualizado ${hhmm(it)}" } ?: "") +
+                        " · Origen de los datos: Renfe Operadora",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp),

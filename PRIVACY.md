@@ -1,0 +1,52 @@
+# Política de privacidad de EgTrans
+
+Fecha: 10/12/2026 · Versión 1
+
+EgTrans es una app de código abierto **sin servidor propio**. Los autores de
+EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
+procesa en tu dispositivo o lo envía la app directamente al servicio público
+que corresponda.
+
+## Qué datos maneja la app y dónde
+
+| Dato | Para qué | Dónde se guarda | A quién se envía |
+|---|---|---|---|
+| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM o NAP |
+| Ubicación (opcional, solo si pulsas «Paradas cercanas») | Buscar paradas a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
+| Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
+| Correo y contraseña de EMT MobilityLabs, o X-ClientId/passKey (opcional) | Ver las llegadas de autobuses EMT | En tu móvil, cifrados con una clave del Android Keystore | Solo a la EMT (`openapi.emtmadrid.es`) para iniciar sesión |
+| Clave del NAP (opcional) | Descargar horarios de OUIGO | En tu móvil, cifrada | Solo a `nap.transportes.gob.es` |
+
+Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
+reciben tu dirección IP y los datos técnicos de la conexión, como cualquier
+visita web:
+
+- Renfe (`ssl.renfe.com`, `gtfsrt.renfe.com`): horarios y tiempo real.
+- Consorcio Regional de Transportes de Madrid (`crtm.maps.arcgis.com`, alojado
+  por Esri): horarios.
+- EMT Madrid (`openapi.emtmadrid.es`): llegadas, solo si configuras tu cuenta.
+- Ministerio de Transportes, NAP (`nap.transportes.gob.es`): solo si
+  configuras una clave.
+- OpenFreeMap (`tiles.openfreemap.org`, servido por Cloudflare): imágenes del mapa.
+
+Cada uno es responsable de sus propios tratamientos según sus políticas de
+privacidad. EgTrans no incluye publicidad, analítica, rastreadores ni SDK de
+terceros que recojan datos.
+
+## Copias de seguridad
+
+La app desactiva la copia de seguridad en la nube de Android. Tus credenciales
+no salen del dispositivo y no se pueden restaurar en otro móvil.
+
+## Tus derechos
+
+Puedes borrar todos los datos en cualquier momento desde **Datos** (borrar
+conjuntos o credenciales) o desinstalando la app. Como los autores no tienen
+tus datos, para ejercer tus derechos (RGPD, arts. 15–22) frente a la EMT,
+Renfe u otros servicios, dirígete a ellos. Puedes presentar una reclamación
+ante la Agencia Española de Protección de Datos (www.aepd.es).
+
+## Contacto
+
+[NOTA: añadir el correo de contacto del responsable de la publicación antes de
+subir la app a Google Play. Play exige un contacto del desarrollador.]

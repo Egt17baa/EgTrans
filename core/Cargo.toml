@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
+authors = ["Los autores de EgTrans"]
 description = "Núcleo de EgTrans: horarios GTFS, tiempo real de Renfe y llegadas de la EMT"
 repository = "https://github.com/Egt17baa/EgTrans"
 publish = false
@@ -21,8 +22,6 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-chrono = "0.4.46"
-chrono-tz = "0.10.4"
 csv = "1.4.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -32,6 +31,7 @@ uniffi = "0.33.0"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
 
 [dev-dependencies]
 tempfile = "3.27.0"

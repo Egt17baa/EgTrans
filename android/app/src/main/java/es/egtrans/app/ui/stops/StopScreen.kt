@@ -134,6 +134,14 @@ fun StopScreen(
                 items(departures, key = { "${it.tripId}:${it.scheduled}:${it.serviceDate}" }) { d ->
                     DepartureRow(d, now) { if (d.headwaySecs == null) onOpenTrip(d.feedId, d.tripId, d.serviceDate) }
                 }
+                item {
+                    Text(
+                        attributionFor(feedId),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
             }
         }
     }
@@ -144,6 +152,7 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
     Card(Modifier.fillMaxWidth().padding(12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Llegadas en tiempo real (EMT)", style = MaterialTheme.typography.titleSmall)
+            Text("Powered by EMT de Madrid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             when {
                 !hasCreds -> Text(
                     "Añade tu cuenta gratuita de EMT MobilityLabs en «Datos» para ver cuándo llega cada autobús.",
@@ -202,4 +211,12 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
         },
     )
     HorizontalDivider()
+}
+
+/** Atribución exigida por cada fuente de datos (ver DATA_SOURCES.md). */
+fun attributionFor(feedId: String): String = when {
+    feedId.startsWith("renfe") -> "Origen de los datos: Renfe Operadora. Horarios procesados por EgTrans; puede haber diferencias con la información oficial."
+    feedId == "emt-madrid" -> "Powered by EMT de Madrid y CRTM · datos explotados por EgTrans."
+    feedId.startsWith("crtm") -> "Powered by CRTM (www.crtm.es) · datos explotados por EgTrans."
+    else -> "Powered by MITRAMS (www.transportes.gob.es) · datos explotados por EgTrans."
 }

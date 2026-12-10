@@ -61,10 +61,10 @@ pub(crate) struct FeedDef {
     pub license: &'static str,
 }
 
-const CRTM_ATTR: &str = "Fuente: Consorcio Regional de Transportes de Madrid (datos procesados)";
+const CRTM_ATTR: &str = "Powered by CRTM (www.crtm.es) · datos explotados";
 const CRTM_LIC: &str = "Licencia de uso de datos abiertos del CRTM (crtm.es/licencia-de-uso)";
-const RENFE_ATTR: &str = "Fuente: Renfe Viajeros (data.renfe.com)";
-const RENFE_LIC: &str = "CC BY 4.0";
+const RENFE_ATTR: &str = "Origen de los datos: Renfe Operadora";
+const RENFE_LIC: &str = "Aviso legal de data.renfe.com (reutilización con cita de la fuente)";
 const NAP_LIC: &str = "Licencia del Punto de Acceso Nacional de Transporte Multimodal";
 
 pub(crate) const FEEDS: &[FeedDef] = &[
@@ -125,7 +125,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/868df0e58fca47e79b942902dffd7da0/data",
         approx_size_mb: 21,
         requires_nap_key: false,
-        attribution: "Fuente: EMT Madrid a través del CRTM (datos procesados)",
+        attribution: "Powered by EMT de Madrid (www.emtmadrid.es) y CRTM (www.crtm.es) · datos explotados",
         license: CRTM_LIC,
     },
     FeedDef {
@@ -161,7 +161,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://nap.transportes.gob.es/api/Fichero/download/1766",
         approx_size_mb: 1,
         requires_nap_key: true,
-        attribution: "Fuente: Punto de Acceso Nacional de Transporte Multimodal (MITMS)",
+        attribution: "Powered by MITRAMS (www.transportes.gob.es) · datos explotados",
         license: NAP_LIC,
     },
 ];
