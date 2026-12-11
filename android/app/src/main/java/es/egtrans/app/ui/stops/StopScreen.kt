@@ -1,5 +1,9 @@
 package es.egtrans.app.ui.stops
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalUriHandler
+import uniffi.egtrans_core.RealtimeKind
+import uniffi.egtrans_core.CrtmArrival
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -77,8 +81,14 @@ fun StopScreen(
     val favorites by settings.favorites.collectAsState(initial = emptyList())
     val isEmt = feedId == "emt-madrid"
     val hasEmtCreds by settings.hasEmtCredentials.collectAsState(initial = false)
+    val crtmOn by settings.crtmRealtime.collectAsState(initial = true)
+    // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM.
+    val useCrtm = crtmOn && (repo.realtimeKind(feedId) == RealtimeKind.CRTM || (isEmt && !hasEmtCreds))
+    var crtm by remember { mutableStateOf<List<CrtmArrival>?>(null) }
+    var crtmError by remember { mutableStateOf<String?>(null) }
+    var lineColors by remember { mutableStateOf<List<LineColors>>(emptyList()) }
 
-    suspend fun load() {
+    suspend fun load(force: Boolean = false) {
         loading = true
         if (stop == null) stop = runCatching { repo.stop(feedId, stopId) }.getOrNull()
         runCatching { repo.departures(feedId, stopId) }
@@ -89,11 +99,20 @@ fun StopScreen(
                 .onSuccess { emt = it; emtError = null }
                 .onFailure { emtError = it.userMessage() }
         }
+        if (useCrtm) {
+            if (lineColors.isEmpty()) {
+                lineColors = runCatching { repo.lines(feedId) }.getOrDefault(emptyList())
+                    .map { LineColors(it.lineId, it.shortName, it.color, it.textColor) }
+            }
+            runCatching { repo.crtmArrivals(feedId, stop?.code?.takeIf { isEmt } ?: stopId, force) }
+                .onSuccess { crtm = it; crtmError = null }
+                .onFailure { crtmError = "No se ha podido consultar el tiempo real del CRTM." }
+        }
         now = nowEpoch()
         loading = false
     }
 
-    LaunchedEffect(feedId, stopId, hasEmtCreds) {
+    LaunchedEffect(feedId, stopId, hasEmtCreds, useCrtm) {
         while (true) {
             load()
             delay(REFRESH_MS)
@@ -114,10 +133,12 @@ fun StopScreen(
             },
         )
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-        PullToRefreshBox(isRefreshing = false, onRefresh = { scope.launch { load() } }) {
+        PullToRefreshBox(isRefreshing = false, onRefresh = { scope.launch { load(force = true) } }) {
             LazyColumn(Modifier.fillMaxSize()) {
-                if (isEmt) {
-                    item { EmtSection(emt, emtError, hasEmtCreds, now) }
+                when {
+                    isEmt && hasEmtCreds -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
+                    useCrtm -> item { CrtmSection(crtm, crtmError, lineColors, now) }
+                    isEmt -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
                 }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
                 item {
@@ -171,6 +192,43 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
                                 fontWeight = FontWeight.Bold,
                             )
                             a.distanceM?.let { Text("${it} m", style = MaterialTheme.typography.labelSmall) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Llegadas en tiempo real del CRTM, con su atribución obligatoria. */
+@Composable
+private fun CrtmSection(arrivals: List<CrtmArrival>?, error: String?, lines: List<LineColors>, now: Long) {
+    val uriHandler = LocalUriHandler.current
+    GlassCard(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("En tiempo real", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Previsión del CRTM · Powered by CRTM",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .clickable(onClickLabel = "Abrir crtm.es", role = Role.Button) { uriHandler.openUri("https://www.crtm.es") }
+                    .padding(vertical = 4.dp),
+            )
+            val list = arrivals?.let { upcoming(it, now) { a -> a.time } }
+            when {
+                error != null && list.isNullOrEmpty() -> Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                list == null -> Text("Cargando…", style = MaterialTheme.typography.bodySmall)
+                list.isEmpty() -> Text("El CRTM no prevé llegadas ahora mismo.", style = MaterialTheme.typography.bodySmall)
+                else -> list.forEach { a ->
+                    val c = colorsFor(a.routeId, a.line, lines)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        LineBadge(a.line, c?.color, c?.textColor)
+                        Text(a.destination, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(minutesUntil(a.time, now), fontWeight = FontWeight.Bold)
+                            Text(hhmm(a.time), style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }

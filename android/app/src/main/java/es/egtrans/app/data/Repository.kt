@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import uniffi.egtrans_core.RealtimeKind
+import uniffi.egtrans_core.CrtmArrival
 import uniffi.egtrans_core.BusArrival
 import uniffi.egtrans_core.CoreException
 import uniffi.egtrans_core.Departure
@@ -68,6 +70,12 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     suspend fun emtArrivals(stopCode: String): List<BusArrival> =
         withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
+
+    /** Llegadas en tiempo real del CRTM (Metro, Metro Ligero, interurbanos, urbanos y EMT). */
+    suspend fun crtmArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
+        withContext(io) { core.crtmArrivals(feedId, stopId, force) }
+
+    fun realtimeKind(feedId: String): RealtimeKind = core.realtimeKind(feedId)
 
     suspend fun checkEmt() = withContext(io) { core.emtCheckCredentials(settings.emtCredentials()) }
 
