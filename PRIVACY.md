@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 10/12/2026 · Versión 1
+Fecha: 11/12/2026 · Versión 2
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -32,6 +32,17 @@ visita web:
 Cada uno es responsable de sus propios tratamientos según sus políticas de
 privacidad. EgTrans no incluye publicidad, analítica, rastreadores ni SDK de
 terceros que recojan datos.
+
+## Permisos que pide la app
+
+| Permiso | Para qué |
+|---|---|
+| Internet (`INTERNET`) y estado de la red (`ACCESS_NETWORK_STATE`) | Descargar horarios, tiempo real y mapas, y saber si hay conexión. |
+| Ubicación aproximada o precisa (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`) | Solo si pulsas «Paradas cercanas»; Android te la pide en ese momento. |
+| Estado del Wi-Fi (`ACCESS_WIFI_STATE`) | No lo usa el código de EgTrans: lo declara la biblioteca de mapas MapLibre, que lo incluye en todas las apps que la usan. Es un permiso normal que Android concede sin preguntar. |
+
+La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite
+hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
 
 ## Copias de seguridad
 

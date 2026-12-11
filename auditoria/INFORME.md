@@ -216,3 +216,35 @@ La migración al formato v2 está descrita en §3.4: descifrar con el esquema an
 - [ ] Release firmada con la clave propia, comprobada con `apksigner verify --print-certs`.
 - [ ] Pruebas dinámicas de `06-dinamico.md` superadas en un dispositivo real.
 - [ ] `cargo deny check` y lint sin errores en el CI.
+
+## 8. Estado de las correcciones (11/12/2026)
+
+| ID | Estado | Cómo se ha corregido | Verificación |
+|---|---|---|---|
+| DEP-001 | Corregido en el código · falta un ajuste en GitHub | `ci.yml` ya no usa el environment `release`. Nuevo `release.yml` (etiquetas `v*` o lanzamiento manual en `main`): un job compila sin secretos y otro, que no descarga el código ni ejecuta Gradle ni cargo, alinea y firma con `zipalign` y `apksigner`. **Pendiente del usuario**: limitar el environment a `main` y `v*`. | Revisión del YAML; se valida en la primera ejecución |
+| DEP-002 | Corregido | Los secretos solo están en el paso «Alinear y firmar»; la clave se borra con `if: always()`. | Revisión del YAML |
+| DEP-003 | Corregido | Wrapper regenerado con Gradle 9.9.4; el SHA-256 del jar coincide con el oficial (`621008af…`). | `sha256sum` |
+| DEP-004 | Corregido | `distributionSha256Sum` en `gradle-wrapper.properties`. | Gradle descarga y verifica la distribución |
+| DEP-005 | Corregido | `verification-metadata.xml` (SHA-256), generado con la caché vacía; filtrado por grupos del repositorio de Google. | Compilación completa con la caché vacía |
+| DEP-006 | Corregido | Todas las acciones fijadas por SHA en su última versión (Node 24) y validación del wrapper (`gradle/actions/wrapper-validation`); `persist-credentials: false`. | SHA obtenidos con `git ls-remote` |
+| DEP-007 | Corregido | `cargo-ndk 4.1.2 --locked`; sin caché de Rust en el workflow de release. | — |
+| DEP-008 | Corregido | Permisos documentados en `PRIVACY.md` (versión 2). | — |
+| DEP-009 | Sin cambios (informativo) | — | — |
+| DEP-010 | Corregido | `EgTrans.withSystemRoots`: el núcleo confía en las CA del sistema Android (alias `system:` de `AndroidCAStore`, sin las del usuario); si no hay, usa las de Mozilla. | Prueba unitaria `system_roots_take_precedence` |
+| DEP-011 | Corregido | Sin clave, la release sale sin firmar (nunca con la de depuración). | `app-release-unsigned.apk` |
+| CRY-001 | Corregido | Solo HTTPS; redirecciones seguidas a mano: nunca a `http://`, las cabeceras solo se envían dentro del mismo origen, los POST no siguen redirecciones y hay un máximo de 5 saltos. | 7 pruebas nuevas, con servidores locales, y descarga real de CRTM (redirección a otro host), Renfe LD y tiempo real |
+| CRY-002 | Corregido | Token ligado a la huella SHA-256 de las credenciales, TTL de 24 h como máximo y `emt_logout()` al borrar o cambiar las credenciales. | Pruebas `token_is_bound_to_the_credentials` y `token_ttl_is_capped` |
+| CRY-003, CRY-004, CRY-005 | Corregido | Formato v2 (versión + AAD por campo), clave nueva `egtrans_secrets_v2` y migración automática desde v1, tras la cual se borra la clave antigua. Se distingue un dato alterado de una clave perdida, leer no crea claves y la interfaz pide volver a introducir el dato. | 10 pruebas JVM (`SecretCodecTest`) |
+| CRY-006 | Corregido | Si falla el cifrado, se lanza `SecretStorageException`, se avisa y no se escribe nada. | Prueba `encryptionFailureNeverReturnsPlaintext` |
+| CRY-007 | Corregido | `@Synchronized` en la creación de la clave. | Revisión |
+| CRY-008 | Corregido | StrongBox cuando existe, con alternativa al TEE. | Prueba instrumentada (pendiente de ejecutar en un dispositivo) |
+| CRY-009 | Mitigado | El núcleo borra de memoria (`zeroize`) las credenciales, las cabeceras y el token; Kotlin pone a cero los buffers. Los `String` de Compose y de UniFFI no se pueden borrar: es un riesgo residual aceptado. | Prueba `zeroize_clears_credentials` |
+| CRY-010 | Corregido | `Debug` manual que oculta la contraseña y la passKey. | Prueba `debug_hides_secrets` |
+| CRY-011 | Corregido | `SSL_CERT_FILE` solo fuera de Android. | Compilación condicional |
+| CRY-012 / STO-001 | Corregido | `KeyboardType.Password` sin autocorrección en la passKey y la clave del NAP. | Revisión |
+| CRY-013 | Aceptado | El email y el ClientId no son secretos. | — |
+| STO-002 | Corregido | `FLAG_SECURE` mientras se ve «Datos y ajustes». | Revisión (pendiente de comprobar en un dispositivo) |
+| DBG-001 | Corregido | Pruebas JVM del cifrado y prueba instrumentada con el Keystore real; la CI ejecuta las pruebas JVM. | `testDebugUnitTest`: 10/10 |
+| DBG-002 | Corregido | Se muestra el error al borrar una fuente. | Revisión |
+
+Sigue sin verificar: ejecución en un dispositivo (pruebas dinámicas, prueba instrumentada, migración real de datos v1 y `FLAG_SECURE`).
