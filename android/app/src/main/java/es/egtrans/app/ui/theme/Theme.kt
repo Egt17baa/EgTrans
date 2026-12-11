@@ -1,66 +1,71 @@
 package es.egtrans.app.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
-/**
- * Tema «Aurora»: fondo nocturno con luces neón y paneles de cristal.
- * Siempre oscuro, para que el cristal y los colores vivos luzcan y se lean bien.
- */
-object Aurora {
-    val night = Color(0xFF0B0620)
-    val nightTop = Color(0xFF1A0B3D)
-    val violet = Color(0xFF8B5CF6)
-    val pink = Color(0xFFFF3D9A)
-    val cyan = Color(0xFF22D3EE)
-    val lime = Color(0xFFB7F34A)
+/** Colores de la paleta y el modo activos. */
+val LocalPalette = staticCompositionLocalOf { paletteFor(PaletteId.NIGHT, AppearanceSettings.DEFAULT_SEED).dark }
 
-    /** Relleno del cristal: blanco muy suave sobre el fondo. */
-    val glass = Color(0x1FFFFFFF)
-    /** Relleno sin desenfoque (Android 8–11): algo más opaco para conservar la lectura. */
-    val glassFallback = Color(0x33241450)
-    /** Paneles flotantes (menús, diálogos): casi opacos para que el texto se lea siempre. */
-    val panel = Color(0xF21C1238)
+/** Cómo se pintan los paneles con el estilo activo. */
+val LocalGlassTokens = staticCompositionLocalOf { glassTokens(GlassStyle.FROSTED, paletteFor(PaletteId.NIGHT, 0).dark, true) }
+
+/** `true` si se está mostrando el modo oscuro. */
+val LocalIsDark = staticCompositionLocalOf { true }
+
+private fun c(argb: Int) = Color(argb)
+
+/**
+ * Las superficies son transparentes: lo que se ve detrás es el fondo de luces o el
+ * panel. Los menús y diálogos usan el color del panel casi opaco para leerse siempre.
+ */
+private fun colorScheme(p: PaletteColors, dark: Boolean): ColorScheme {
+    val panel = c(ColorMath.withAlpha(p.panel, 0.95f))
+    val glass = c(ColorMath.withAlpha(p.onSurface, if (dark) 0.12f else 0.06f))
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    return base.copy(
+        primary = c(p.primary),
+        onPrimary = c(ColorMath.onColor(p.primary)),
+        primaryContainer = c(ColorMath.withAlpha(p.primary, 0.35f)),
+        onPrimaryContainer = c(p.onSurface),
+        secondary = c(p.secondary),
+        onSecondary = c(ColorMath.onColor(p.secondary)),
+        secondaryContainer = c(ColorMath.withAlpha(p.secondary, 0.4f)),
+        onSecondaryContainer = c(p.onSurface),
+        tertiary = c(p.tertiary),
+        onTertiary = c(ColorMath.onColor(p.tertiary)),
+        background = Color.Transparent,
+        onBackground = c(p.onSurface),
+        surface = Color.Transparent,
+        onSurface = c(p.onSurface),
+        surfaceVariant = glass,
+        onSurfaceVariant = c(p.onSurfaceVariant),
+        surfaceContainerLowest = panel,
+        surfaceContainerLow = panel,
+        surfaceContainer = panel,
+        surfaceContainerHigh = panel,
+        surfaceContainerHighest = glass,
+        surfaceTint = Color.Transparent,
+        outline = c(ColorMath.withAlpha(p.onSurface, 0.4f)),
+        outlineVariant = c(ColorMath.withAlpha(p.onSurface, 0.15f)),
+        error = c(p.late),
+        onError = c(ColorMath.onColor(p.late)),
+    )
 }
 
-private val AuroraScheme = darkColorScheme(
-    primary = Aurora.pink,
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFF5B1A4A),
-    onPrimaryContainer = Color(0xFFFFD6EA),
-    secondary = Aurora.cyan,
-    onSecondary = Color(0xFF00222A),
-    secondaryContainer = Color(0x6622D3EE),
-    onSecondaryContainer = Color.White,
-    tertiary = Aurora.lime,
-    onTertiary = Color(0xFF1A2600),
-    background = Color.Transparent,
-    onBackground = Color.White,
-    // Las superficies son transparentes: lo que se ve detrás es la aurora o el cristal.
-    surface = Color.Transparent,
-    onSurface = Color.White,
-    surfaceVariant = Aurora.glass,
-    onSurfaceVariant = Color(0xFFD4CCF0),
-    surfaceContainerLowest = Aurora.panel,
-    surfaceContainerLow = Aurora.panel,
-    surfaceContainer = Aurora.panel,
-    surfaceContainerHigh = Aurora.panel,
-    surfaceContainerHighest = Aurora.glass,
-    surfaceTint = Color.Transparent,
-    outline = Color(0x66FFFFFF),
-    outlineVariant = Color(0x26FFFFFF),
-    error = Color(0xFFFF6B8B),
-    onError = Color(0xFF3A0010),
-)
-
-private val AuroraShapes = Shapes(
+private val AppShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),
     small = RoundedCornerShape(14.dp),
     medium = RoundedCornerShape(20.dp),
@@ -68,7 +73,7 @@ private val AuroraShapes = Shapes(
     extraLarge = RoundedCornerShape(36.dp),
 )
 
-private val AuroraType = Typography().let { t ->
+private val AppType = Typography().let { t ->
     t.copy(
         headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.Black),
         titleLarge = t.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
@@ -78,14 +83,24 @@ private val AuroraType = Typography().let { t ->
     )
 }
 
-/** Colores de puntualidad: vivos y legibles sobre fondo oscuro. */
+/** Colores de puntualidad de la paleta activa (legibles sobre sus paneles). */
 object Punctuality {
-    val onTime = Color(0xFF3DF5A6)
-    val slight = Color(0xFFFFC94D)
-    val late = Color(0xFFFF5C8A)
+    val onTime: Color @Composable @ReadOnlyComposable get() = c(LocalPalette.current.onTime)
+    val slight: Color @Composable @ReadOnlyComposable get() = c(LocalPalette.current.slight)
+    val late: Color @Composable @ReadOnlyComposable get() = c(LocalPalette.current.late)
 }
 
+/**
+ * Tema de la app según la apariencia elegida. `dark` es el modo ya resuelto
+ * (con «Como el sistema», lo decide quien llama con `isSystemInDarkTheme()`).
+ */
 @Composable
-fun EgTransTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = AuroraScheme, shapes = AuroraShapes, typography = AuroraType, content = content)
+fun EgTransTheme(settings: AppearanceSettings, dark: Boolean, content: @Composable () -> Unit) {
+    val palette = remember(settings.palette, settings.customSeed) { paletteFor(settings.palette, settings.customSeed) }
+    val colors = if (dark) palette.dark else palette.light
+    val scheme = remember(colors, dark) { colorScheme(colors, dark) }
+    val tokens = remember(settings.style, colors, dark) { glassTokens(settings.style, colors, dark) }
+    CompositionLocalProvider(LocalPalette provides colors, LocalGlassTokens provides tokens, LocalIsDark provides dark) {
+        MaterialTheme(colorScheme = scheme, shapes = AppShapes, typography = AppType, content = content)
+    }
 }

@@ -6,7 +6,10 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import es.egtrans.app.ui.theme.AppearanceSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -40,6 +43,10 @@ class SettingsStore(private val context: Context) {
         val emtClientId = stringPreferencesKey("emt_client_id")
         val favorites = stringSetPreferencesKey("favoritos")
         val daysAhead = intPreferencesKey("dias_horarios")
+        val themeMode = stringPreferencesKey("apariencia_modo")
+        val glassStyle = stringPreferencesKey("apariencia_estilo")
+        val palette = stringPreferencesKey("apariencia_paleta")
+        val customSeed = stringPreferencesKey("apariencia_color")
 
         /** Secretos guardados que no se han podido descifrar y hay que volver a pedir. */
         val unreadable = stringSetPreferencesKey("secretos_ilegibles")
@@ -102,6 +109,33 @@ class SettingsStore(private val context: Context) {
         ensureMigrated()
         val enc = key.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.NAP_KEY.field, it) }
         context.dataStore.edit { p -> if (enc == null) remove(p, Secret.NAP_KEY) else store(p, Secret.NAP_KEY, enc) }
+    }
+
+    /**
+     * Modo, estilo y paleta elegidos (valores por defecto si no hay nada guardado). La lee la
+     * raíz de la app: si el fichero de ajustes no se puede leer, se usa la apariencia por
+     * defecto en vez de cerrar la app.
+     */
+    val appearance: Flow<AppearanceSettings> =
+        // Sin la migración de secretos: la apariencia no la necesita y se lee al arrancar.
+        context.dataStore.data.map(::appearanceOf).catch { emit(AppearanceSettings()) }
+
+    /** La apariencia guardada para el primer fotograma, sin esperar más de [timeoutMs]. */
+    suspend fun initialAppearance(timeoutMs: Long = 300): AppearanceSettings =
+        withTimeoutOrNull(timeoutMs) { appearance.first() } ?: AppearanceSettings()
+
+    private fun appearanceOf(p: Preferences) =
+        AppearanceSettings.fromStored(p[K.themeMode], p[K.glassStyle], p[K.palette], p[K.customSeed])
+
+    /** Cambia la apariencia a partir de la guardada, en una sola escritura (no se pierden toques seguidos). */
+    suspend fun updateAppearance(change: (AppearanceSettings) -> AppearanceSettings) {
+        context.dataStore.edit {
+            val value = change(appearanceOf(it))
+            it[K.themeMode] = value.mode.name
+            it[K.glassStyle] = value.style.name
+            it[K.palette] = value.palette.name
+            it[K.customSeed] = AppearanceSettings.opaque(value.customSeed).toString()
+        }
     }
 
     suspend fun setDaysAhead(days: Int) {

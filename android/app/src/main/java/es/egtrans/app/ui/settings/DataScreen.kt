@@ -60,18 +60,27 @@ import kotlinx.coroutines.launch
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.coreVersion
 import es.egtrans.app.ui.theme.GlassCard
+import es.egtrans.app.ui.theme.AppearanceSettings
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 
 private data class Progress(val stage: String, val fraction: Float?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> Unit) {
+fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> Unit, onOpenAppearance: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var feeds by remember { mutableStateOf<List<FeedInfo>>(emptyList()) }
     val progress = remember { mutableStateMapOf<String, Progress>() }
     val errors = remember { mutableStateMapOf<String, String>() }
     val days by settings.daysAhead.collectAsState(initial = 3)
+    val appearance by settings.appearance.collectAsState(initial = AppearanceSettings())
 
     suspend fun reload() { feeds = runCatching { repo.feeds() }.getOrDefault(emptyList()) }
     LaunchedEffect(Unit) { reload() }
@@ -90,6 +99,20 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Datos y ajustes") })
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassCard(
+                Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClickLabel = "Cambiar la apariencia", role = Role.Button, onClick = onOpenAppearance),
+            ) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Palette, contentDescription = null)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text("Apariencia", style = MaterialTheme.typography.titleSmall)
+                        Text(appearance.summary(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+                }
+            }
             Text(
                 "Los horarios se descargan directamente de las fuentes oficiales de datos abiertos y se guardan en el móvil. " +
                     "El tiempo real se consulta cada vez que abres una pantalla. No hay servidor intermedio.",

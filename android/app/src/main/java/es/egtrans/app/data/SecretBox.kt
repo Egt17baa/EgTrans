@@ -1,6 +1,5 @@
 package es.egtrans.app.data
 
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
@@ -25,7 +24,7 @@ class KeystoreKeys(private val alias: String, private val preferStrongBox: Boole
     @Synchronized
     override fun getOrCreate(): SecretKey {
         existing()?.let { return it }
-        if (preferStrongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (preferStrongBox) {
             try {
                 return generate(strongBox = true)
             } catch (_: StrongBoxUnavailableException) {
@@ -48,7 +47,7 @@ class KeystoreKeys(private val alias: String, private val preferStrongBox: Boole
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
             .setRandomizedEncryptionRequired(true)
-        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) spec.setIsStrongBoxBacked(true)
+        if (strongBox) spec.setIsStrongBoxBacked(true)
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         gen.init(spec.build())
         return gen.generateKey()

@@ -1,5 +1,32 @@
 # Cambios
 
+## v0.3.0 — Sin publicar
+
+### Novedades
+- **Apariencia** (Datos y ajustes → Apariencia), con vista previa en vivo:
+  - **Modo:** oscuro, claro o como el sistema.
+  - **Estilo de los paneles:** sólido, vidrio, desenfocado, cristal o
+    transparente.
+  - **Paleta:** Noche (la de siempre), Océano, Bosque, Atardecer o una
+    personalizada a partir del color que elijas.
+  - Todas las combinaciones cumplen el contraste WCAG AA (4,5:1) en todos los
+    colores de texto, sobre los paneles, sobre el fondo sin panel y bajo el
+    reflejo de «Cristal»; el texto de los botones elige blanco o negro según
+    su fondo.
+
+### Cambios
+- **Android 14 o superior.** Los móviles con Android 8 a 13 pueden seguir
+  usando la v0.2.1.
+- Por defecto la app sigue el modo claro u oscuro del sistema: si tienes el
+  móvil en modo claro, la verás en claro. Para volver al aspecto de antes,
+  elige «Oscuro» en Apariencia.
+- **Líneas sin viajes en los datos oficiales** (como la línea 3 de Metro, que el
+  CRTM no publica desde mayo de 2025): el aviso explica que es un fallo de los
+  datos del operador, no que la línea esté cerrada, y que aparecerá al
+  actualizar en cuanto lo corrijan.
+- Las luces del fondo oscuro son algo más tenues y los colores de acento algo
+  más claros, para que el texto se lea bien.
+
 ## v0.2.1 — 11/12/2026
 
 ### Correcciones

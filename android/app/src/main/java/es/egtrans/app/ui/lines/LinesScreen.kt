@@ -40,7 +40,6 @@ import es.egtrans.app.ui.common.EmptyState
 import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.modeIcon
 import es.egtrans.app.ui.text.normalizeForSearch
-import es.egtrans.app.ui.theme.Aurora
 import es.egtrans.app.ui.theme.glassRow
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.LineInfo
@@ -112,10 +111,10 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
                     label = { Text(networkLabel(f.id, f.name)) },
                     leadingIcon = { Icon(modeIcon(f.mode), null) },
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Aurora.glass,
-                        selectedContainerColor = Aurora.pink.copy(alpha = 0.45f),
-                        selectedLabelColor = Color.White,
-                        selectedLeadingIconColor = Color.White,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        selectedLabelColor = MaterialTheme.colorScheme.onSurface,
+                        selectedLeadingIconColor = MaterialTheme.colorScheme.onSurface,
                     ),
                 )
             }
@@ -154,7 +153,7 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
                                 Text(
                                     section,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = Aurora.cyan,
+                                    color = MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp),
                                 )
                             }
@@ -176,7 +175,7 @@ private fun LineRow(l: LineInfo, onClick: () -> Unit) {
         leadingContent = { LineBadge(l.shortName, l.color, l.textColor) },
         headlineContent = { Text(l.longName ?: l.shortName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         supportingContent = if (l.hasSchedule) null else {
-            { Text("La fuente oficial no publica horarios de esta línea", style = MaterialTheme.typography.labelSmall, color = Aurora.lime) }
+            { Text("Sin viajes en los datos oficiales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
         },
     )
 }

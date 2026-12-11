@@ -54,10 +54,10 @@ import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.MapPoint
 import es.egtrans.app.ui.common.RailMap
 import es.egtrans.app.ui.common.parseColor
-import es.egtrans.app.ui.theme.Aurora
 import es.egtrans.app.ui.theme.GlassCard
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LinePattern
+import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.LineStop
 import uniffi.egtrans_core.TransportMode
 
@@ -66,6 +66,18 @@ private fun directionLabel(p: LinePattern, all: List<LinePattern>): String {
     p.via?.let { return "Circular por $it" }
     val sameDestination = all.count { it.destination == p.destination } > 1
     return if (sameDestination) "${p.origin} → ${p.destination}" else "Hacia ${p.destination}"
+}
+
+/**
+ * Aviso para una línea que existe en los datos oficiales pero sin ningún viaje (p. ej. la
+ * línea 3 de Metro en el GTFS del CRTM de mayo de 2025, publicado durante sus obras).
+ */
+internal fun noTimetableMessage(operator: String?, outdated: Boolean): String = buildString {
+    append("Los datos oficiales")
+    operator?.let { append(" que publica el $it") }
+    append(" incluyen esta línea pero no incluyen ningún viaje suyo, así que no se pueden mostrar sus paradas ni sus horarios. ")
+    if (outdated) append("Además, esos datos están caducados. ")
+    append("Si la línea está en servicio, es un fallo de esos datos: aparecerá aquí en cuanto el operador los corrija y vuelvas a actualizar los datos en «Datos».")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,6 +90,7 @@ fun LineScreen(
     onOpenStop: (String, String) -> Unit,
 ) {
     var details by remember { mutableStateOf<LineDetails?>(null) }
+    var feed by remember { mutableStateOf<FeedInfo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf(0) }
 
@@ -85,6 +98,7 @@ fun LineScreen(
         runCatching { repo.lineDetails(feedId, lineId) }
             .onSuccess { details = it }
             .onFailure { error = it.userMessage() }
+        feed = runCatching { repo.feeds().firstOrNull { it.id == feedId } }.getOrNull()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -106,15 +120,14 @@ fun LineScreen(
         }
         if (d.patterns.isEmpty()) {
             EmptyState(
-                "Sin horarios publicados",
-                "La fuente oficial de datos no incluye horarios de esta línea (puede estar cerrada por obras), " +
-                    "así que no se pueden mostrar sus paradas.",
+                "Sin viajes en los datos oficiales",
+                noTimetableMessage(feed?.operator, outdated = feed?.approximateCalendar == true),
             )
             return@Column
         }
         val index = selected.coerceIn(0, d.patterns.lastIndex)
         val pattern = d.patterns[index]
-        val lineColor = parseColor(d.line.color, Aurora.pink)
+        val lineColor = parseColor(d.line.color, MaterialTheme.colorScheme.primary)
 
         if (d.patterns.size > 1) {
             Row(
@@ -127,9 +140,9 @@ fun LineScreen(
                         onClick = { selected = i },
                         label = { Text(directionLabel(p, d.patterns), maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Aurora.glass,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             selectedContainerColor = lineColor.copy(alpha = 0.55f),
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
                 }
