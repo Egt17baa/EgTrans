@@ -100,6 +100,15 @@ CREATE TABLE IF NOT EXISTS line_itineraries(
     stop_id TEXT NOT NULL,
     PRIMARY KEY(feed, route_id, itinerary, seq)
 ) WITHOUT ROWID;
+-- Estaciones de metro de TMB con su código de tiempo real (iTransit).
+CREATE TABLE IF NOT EXISTS tmb_stations(
+    feed TEXT NOT NULL,
+    code TEXT NOT NULL,
+    name TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lon REAL NOT NULL,
+    PRIMARY KEY(feed, code)
+) WITHOUT ROWID;
 "#;
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -120,6 +129,7 @@ pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
         "untimed_trips",
         "stop_routes",
         "line_itineraries",
+        "tmb_stations",
         "feeds",
     ] {
         conn.execute(&format!("DELETE FROM {table} WHERE feed = ?1"), [feed])?;

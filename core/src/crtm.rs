@@ -81,12 +81,16 @@ pub fn station_codes(
 /// Une las llegadas de varios andenes: sin repetidas y por hora.
 pub fn merge_arrivals(lists: Vec<Vec<CrtmArrival>>) -> Vec<CrtmArrival> {
     let mut all: Vec<CrtmArrival> = lists.into_iter().flatten().collect();
-    all.sort_by(|a, b| {
-        (a.time, &a.route_id, &a.destination).cmp(&(b.time, &b.route_id, &b.destination))
-    });
-    all.dedup_by(|a, b| {
-        a.time == b.time && a.route_id == b.route_id && a.destination == b.destination
-    });
+    let key = |a: &CrtmArrival| {
+        (
+            a.time,
+            a.route_id.clone(),
+            a.line.clone(),
+            a.destination.clone(),
+        )
+    };
+    all.sort_by_key(key);
+    all.dedup_by(|a, b| key(a) == key(b));
     all
 }
 
@@ -227,6 +231,20 @@ impl CrtmCache {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn trains_of_different_lines_at_the_same_time_are_kept() {
+        // Metrovalencia y TMB no traen route_id: la línea es lo que distingue.
+        let a = |line: &str| CrtmArrival {
+            route_id: String::new(),
+            line: line.into(),
+            destination: "Paral·lel".into(),
+            time: 100,
+        };
+        let merged = merge_arrivals(vec![vec![a("L2")], vec![a("L3"), a("L2")]]);
+        let lines: Vec<&str> = merged.iter().map(|x| x.line.as_str()).collect();
+        assert_eq!(lines, vec!["L2", "L3"]);
+    }
 
     #[test]
     fn merges_platforms_without_duplicates_in_time_order() {

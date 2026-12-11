@@ -20,8 +20,14 @@ const CRTM_MAX_BYTES: u64 = 256 * 1024;
 /// Itinerarios de los datos abiertos del CRTM (la línea 3 ocupa unos 10 KB).
 const ITINERARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 const ITINERARY_MAX_BYTES: u64 = 1024 * 1024;
+/// Próximas salidas de Metrovalencia: una página HTML de unos 7 KB.
+const FGV_MAX_BYTES: u64 = 256 * 1024;
+/// Estaciones de metro de TMB (GeoJSON de unos cientos de KB).
+const TMB_STATIONS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const TMB_STATIONS_MAX_BYTES: u64 = 4 * 1024 * 1024;
 use crate::emt::{self, BusArrival, EmtCredentials, TokenCache};
 use crate::error::{CoreError, Result};
+use crate::fgv;
 use crate::http::Http;
 use crate::import::{self, ImportStats};
 use crate::itineraries;
@@ -29,6 +35,7 @@ use crate::model::*;
 use crate::queries;
 use crate::realtime::{self, RtSnapshot};
 use crate::timeutil::{date_to_int, local_date, now_epoch};
+use crate::tmb::{self, TmbCredentials, TmbStation};
 
 /// Segundos durante los que se reutiliza una lectura de tiempo real.
 const RT_TTL: i64 = 20;
@@ -37,6 +44,18 @@ const RT_TTL: i64 = 20;
 #[uniffi::export(callback_interface)]
 pub trait SyncListener: Send + Sync {
     fn on_progress(&self, stage: String, done: u64, total: u64);
+}
+
+/// Lo que se guarda junto a una importación, en su misma transacción.
+#[derive(Default)]
+struct Keep {
+    /// Recorrido de las líneas de Metro de Madrid sin viajes.
+    itineraries: (
+        Vec<itineraries::ItineraryStop>,
+        Vec<itineraries::StationInfo>,
+    ),
+    /// Estaciones de metro de TMB con su código de tiempo real.
+    tmb_stations: Vec<TmbStation>,
 }
 
 #[derive(uniffi::Object)]
@@ -117,12 +136,10 @@ impl EgTrans {
         path: &std::path::Path,
         days_ahead: u32,
         listener: &dyn SyncListener,
-        keep: &(
-            Vec<itineraries::ItineraryStop>,
-            Vec<itineraries::StationInfo>,
-        ),
+        keep: &Keep,
     ) -> Result<ImportStats> {
-        catalog::find(feed_id).ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
+        let def = catalog::find(feed_id)
+            .ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
         let file = std::io::BufReader::with_capacity(1 << 20, File::open(path)?);
         // Conexión propia: las consultas de la interfaz siguen funcionando
         // mientras dura la importación (modo WAL).
@@ -132,14 +149,18 @@ impl EgTrans {
         };
         // El recorrido de las líneas sin viajes se guarda en la misma transacción:
         // nunca hay un momento en que la línea 3 se quede sin estaciones.
-        let stats = import::import_zip_then(
+        let stats = import::import_zip_filtered(
             &mut conn,
             feed_id,
             file,
             local_date(now()),
             days_ahead,
             &progress,
-            &|tx| itineraries::store_in(tx, feed_id, &keep.0, &keep.1),
+            def.route_types,
+            &|tx| {
+                itineraries::store_in(tx, feed_id, &keep.itineraries.0, &keep.itineraries.1)?;
+                tmb::store_in(tx, feed_id, &keep.tmb_stations)
+            },
         )?;
         Ok(stats)
     }
@@ -180,6 +201,32 @@ impl EgTrans {
             .and_then(|c| itineraries::download(&c, feed_id, &routes, &fetch))
         {
             Ok(got) if !got.0.is_empty() => itineraries::merge(got, previous),
+            _ => previous,
+        }
+    }
+
+    /// Estaciones de TMB que se guardarán con la importación: las descargadas ahora
+    /// o, si no se puede (sin claves o sin red), las ya guardadas.
+    fn tmb_stations_to_keep(
+        &self,
+        feed_id: &str,
+        credentials: Option<&TmbCredentials>,
+        listener: &dyn SyncListener,
+    ) -> Vec<TmbStation> {
+        if feed_id != tmb::FEED {
+            return Vec::new();
+        }
+        let previous = tmb::load(&lock(&self.conn), feed_id).unwrap_or_default();
+        let Some(url) = credentials.and_then(|c| tmb::stations_url(c).ok()) else {
+            return previous;
+        };
+        listener.on_progress("estaciones".into(), 0, 1);
+        match self
+            .http
+            .get_json_bounded(url.as_str(), TMB_STATIONS_TIMEOUT, TMB_STATIONS_MAX_BYTES)
+            .map(|v| tmb::parse_stations(&v))
+        {
+            Ok(got) if !got.is_empty() => got,
             _ => previous,
         }
     }
@@ -232,21 +279,39 @@ impl EgTrans {
     }
 
     /// Descarga e importa un feed. Operación larga: llamar fuera del hilo principal.
+    /// `tmb_credentials`: claves del usuario en developer.tmb.cat (solo para TMB).
     pub fn sync_feed(
         &self,
         feed_id: String,
         nap_api_key: Option<String>,
+        tmb_credentials: Option<TmbCredentials>,
         days_ahead: u32,
         listener: Box<dyn SyncListener>,
     ) -> Result<ImportStats> {
+        let tmb_credentials = tmb_credentials.map(Zeroizing::new);
         let def = catalog::find(&feed_id)
             .ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
-        let key = nap_api_key.filter(|k| !k.trim().is_empty());
+        let key = nap_api_key
+            .map(Zeroizing::new)
+            .filter(|k| !k.trim().is_empty());
         if def.requires_nap_key && key.is_none() {
             return Err(CoreError::Auth {
                 msg: "este feed requiere una clave gratuita del Punto de Acceso Nacional (nap.transportes.gob.es)".into(),
             });
         }
+        // TMB pide las claves en la URL: se comprueban antes de tocar la red.
+        let url: Zeroizing<String> = if def.requires_tmb_key {
+            let c = tmb_credentials.as_deref().ok_or_else(|| CoreError::Auth {
+                msg: "el Metro de Barcelona necesita el app_id y la app_key de tu aplicación de developer.tmb.cat (Ajustes → Datos)".into(),
+            })?;
+            tmb::gtfs_url(c)?
+        } else {
+            Zeroizing::new(def.url.to_string())
+        };
+        let redact = |e: CoreError| match tmb_credentials.as_deref() {
+            Some(c) => tmb::redact(e, c),
+            None => e,
+        };
         let tmp = self.data_dir.join(format!("{feed_id}.download"));
         {
             let mut out = BufWriter::new(File::create(&tmp)?);
@@ -256,17 +321,26 @@ impl EgTrans {
             };
             let res = self
                 .http
-                .download(def.url, &headers, &mut out, |done, total| {
+                .download(url.as_str(), &headers, &mut out, |done, total| {
                     listener.on_progress("descargando".into(), done, total)
                 });
             if let Err(e) = res {
                 drop(out);
                 let _ = std::fs::remove_file(&tmp);
-                return Err(e);
+                return Err(redact(e));
             }
         }
-        let keep = self.itineraries_to_keep(&feed_id, true, listener.as_ref());
-        let res = self.import_file(&feed_id, &tmp, days_ahead, listener.as_ref(), &keep);
+        let keep = Keep {
+            itineraries: self.itineraries_to_keep(&feed_id, true, listener.as_ref()),
+            tmb_stations: self.tmb_stations_to_keep(
+                &feed_id,
+                tmb_credentials.as_deref(),
+                listener.as_ref(),
+            ),
+        };
+        let res = self
+            .import_file(&feed_id, &tmp, days_ahead, listener.as_ref(), &keep)
+            .map_err(redact);
         let _ = std::fs::remove_file(&tmp);
         if res.is_ok() && feed_id == itineraries::METRO_FEED {
             // Primera descarga de Metro o una línea que acaba de quedarse sin viajes:
@@ -276,7 +350,7 @@ impl EgTrans {
                     .get_json_bounded(url, ITINERARY_TIMEOUT, ITINERARY_MAX_BYTES)
             };
             let _ = crate::db::open(&self.db_path())
-                .and_then(|conn| itineraries::refresh(&conn, &feed_id, keep, &fetch));
+                .and_then(|conn| itineraries::refresh(&conn, &feed_id, keep.itineraries, &fetch));
         }
         listener.on_progress("listo".into(), 1, 1);
         res
@@ -290,8 +364,11 @@ impl EgTrans {
         days_ahead: u32,
         listener: Box<dyn SyncListener>,
     ) -> Result<ImportStats> {
-        // Sin red: se conserva el recorrido guardado de las líneas sin viajes.
-        let keep = self.itineraries_to_keep(&feed_id, false, listener.as_ref());
+        // Sin red: se conserva lo guardado (recorridos de Metro, estaciones de TMB).
+        let keep = Keep {
+            itineraries: self.itineraries_to_keep(&feed_id, false, listener.as_ref()),
+            tmb_stations: self.tmb_stations_to_keep(&feed_id, None, listener.as_ref()),
+        };
         let res = self.import_file(
             &feed_id,
             std::path::Path::new(&path),
@@ -488,6 +565,84 @@ impl EgTrans {
         }
     }
 
+    /// Próximas llegadas en tiempo real de una parada, según su red: CRTM (Madrid),
+    /// Metrovalencia o TMB (con las claves del usuario). Misma caché y mismos
+    /// límites que [`Self::crtm_arrivals`]; si no responde, error (nunca una
+    /// previsión vieja como si fuera actual).
+    pub fn live_arrivals(
+        &self,
+        feed_id: String,
+        stop_id: String,
+        force: bool,
+        tmb_credentials: Option<TmbCredentials>,
+    ) -> Result<Vec<CrtmArrival>> {
+        let tmb_credentials = tmb_credentials.map(Zeroizing::new);
+        let kind = catalog::find(&feed_id).map_or(RealtimeKind::None, |f| f.realtime);
+        match kind {
+            RealtimeKind::Crtm | RealtimeKind::EmtMadrid => {
+                self.crtm_arrivals(feed_id, stop_id, force)
+            }
+            RealtimeKind::Metrovalencia => {
+                let code = fgv::station_code(&stop_id).ok_or_else(|| {
+                    CoreError::data("esta estación no tiene próximas salidas de FGV")
+                })?;
+                let url = fgv::salidas_url(code);
+                let t = now();
+                self.cached_live(&format!("fgv:{code}"), t, force, "Metrovalencia", || {
+                    self.http
+                        .get_string_bounded(&url, CRTM_TIMEOUT, FGV_MAX_BYTES)
+                        .map(|html| fgv::parse_salidas(&html, t))
+                })
+            }
+            RealtimeKind::Tmb => {
+                let c = tmb_credentials.as_deref().ok_or_else(|| CoreError::Auth {
+                    msg: "pon tu app_id y app_key de developer.tmb.cat en Ajustes → Datos".into(),
+                })?;
+                tmb::auth_query(c)?;
+                let codes = tmb::station_codes(&lock(&self.conn), &feed_id, &stop_id)?;
+                if codes.is_empty() {
+                    return Err(CoreError::data("esta parada no tiene tiempo real de TMB"));
+                }
+                let t = now();
+                let mut lists = vec![];
+                let mut last_err = None;
+                for code in &codes {
+                    let res = tmb::arrivals_url(code, c).and_then(|url| {
+                        self.cached_live(&format!("tmb:{code}"), t, force, "TMB", || {
+                            self.http
+                                .get_json_bounded(url.as_str(), CRTM_TIMEOUT, CRTM_MAX_BYTES)
+                                .map(|v| tmb::parse_arrivals(&v, t))
+                                .map_err(tmb::live_error)
+                        })
+                    });
+                    match res {
+                        Ok(list) => lists.push(list),
+                        Err(e) => last_err = Some(tmb::redact(e, c)),
+                    }
+                }
+                match last_err {
+                    Some(e) if lists.is_empty() => Err(e),
+                    _ => Ok(crtm::merge_arrivals(lists)),
+                }
+            }
+            _ => Err(CoreError::data("esta red no tiene tiempo real")),
+        }
+    }
+
+    /// Comprueba las claves de TMB pidiendo la lista de estaciones de metro.
+    pub fn tmb_check_credentials(&self, credentials: TmbCredentials) -> Result<()> {
+        let c = Zeroizing::new(credentials);
+        let url = tmb::stations_url(&c)?;
+        let v = self
+            .http
+            .get_json_bounded(url.as_str(), TMB_STATIONS_TIMEOUT, TMB_STATIONS_MAX_BYTES)
+            .map_err(|e| tmb::redact(e, &c))?;
+        if tmb::parse_stations(&v).is_empty() {
+            return Err(CoreError::data("TMB no ha devuelto estaciones de metro"));
+        }
+        Ok(())
+    }
+
     /// Para que la interfaz sepa si un feed tiene tiempo real.
     pub fn realtime_kind(&self, feed_id: String) -> RealtimeKind {
         catalog::find(&feed_id)
@@ -497,27 +652,41 @@ impl EgTrans {
 }
 
 impl EgTrans {
-    /// Llegadas de un código de parada del CRTM, con la caché de cada código.
-    fn crtm_code(&self, code: &str, t: i64, force: bool) -> Result<Vec<CrtmArrival>> {
-        match lock(&self.crtm).begin(code, t, force) {
+    /// Consulta en tiempo real con la caché de [`crtm::CrtmCache`] (clave propia de
+    /// cada servicio y estación).
+    fn cached_live(
+        &self,
+        key: &str,
+        t: i64,
+        force: bool,
+        operator: &str,
+        fetch: impl FnOnce() -> Result<Vec<CrtmArrival>>,
+    ) -> Result<Vec<CrtmArrival>> {
+        match lock(&self.crtm).begin(key, t, force) {
             crtm::CacheStep::Ready(list) => return Ok(list),
             crtm::CacheStep::Failed => {
                 return Err(CoreError::Network {
-                    msg: "el tiempo real del CRTM no responde".into(),
+                    msg: format!("el tiempo real de {operator} no responde"),
                 });
             }
             crtm::CacheStep::Fetch => {}
         }
+        let result = fetch();
+        lock(&self.crtm).finish(key, result.as_ref().ok().cloned());
+        result
+    }
+
+    /// Llegadas de un código de parada del CRTM, con la caché de cada código.
+    fn crtm_code(&self, code: &str, t: i64, force: bool) -> Result<Vec<CrtmArrival>> {
         let url = format!(
             "{}?codStop={code}&type=1&orderBy=2&stopTimesByIti=3",
             crtm::STOP_TIMES_URL
         );
-        let result = self
-            .http
-            .get_json_bounded(&url, CRTM_TIMEOUT, CRTM_MAX_BYTES)
-            .map(|v| crtm::parse_stop_times(&v, t));
-        lock(&self.crtm).finish(code, result.as_ref().ok().cloned());
-        result
+        self.cached_live(code, t, force, "CRTM", || {
+            self.http
+                .get_json_bounded(&url, CRTM_TIMEOUT, CRTM_MAX_BYTES)
+                .map(|v| crtm::parse_stop_times(&v, t))
+        })
     }
 
     fn emt_token(&self, c: &EmtCredentials, force: bool) -> Result<String> {

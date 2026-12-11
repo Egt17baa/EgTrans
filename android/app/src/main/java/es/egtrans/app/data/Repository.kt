@@ -42,6 +42,7 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
             core.syncFeed(
                 feedId,
                 settings.napKey(),
+                if (usesTmbKeys(feedId)) settings.tmbCredentials() else null,
                 days,
                 object : SyncListener {
                     override fun onProgress(stage: String, done: ULong, total: ULong) {
@@ -86,9 +87,15 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun emtArrivals(stopCode: String): List<BusArrival> =
         withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
 
-    /** Llegadas en tiempo real del CRTM (Metro, Metro Ligero, interurbanos, urbanos y EMT). */
-    suspend fun crtmArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
-        withContext(io) { core.crtmArrivals(feedId, stopId, force) }
+    /** Tiempo real de una parada según su red: CRTM, Metrovalencia o TMB (con las claves del usuario). */
+    suspend fun liveArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
+        withContext(io) { core.liveArrivals(feedId, stopId, force, if (usesTmbKeys(feedId)) settings.tmbCredentials() else null) }
+
+    /** Comprueba las claves de TMB guardadas. */
+    suspend fun checkTmb() = withContext(io) {
+        val c = settings.tmbCredentials() ?: throw IllegalStateException("Faltan el app_id o la app_key de TMB.")
+        core.tmbCheckCredentials(c)
+    }
 
     suspend fun realtimeKind(feedId: String): RealtimeKind = withContext(io) { core.realtimeKind(feedId) }
 
@@ -112,6 +119,9 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
 }.getOrDefault(emptyList())
 
 /** Mensaje legible para el usuario. */
+/** Si la red usa las claves de TMB del usuario. */
+fun usesTmbKeys(feedId: String): Boolean = feedId == "tmb-metro"
+
 fun Throwable.userMessage(): String = when (this) {
     is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"
     is CoreException.Auth -> msg

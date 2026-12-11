@@ -90,14 +90,18 @@ fun StopScreen(
     // null hasta leerlos: así no se consulta nada que el usuario haya desactivado.
     val emtCredsOrNull: Boolean? by settings.hasEmtCredentials.collectAsState(initial = null)
     val crtmOnOrNull: Boolean? by settings.crtmRealtime.collectAsState(initial = null)
+    val tmbCredsOrNull: Boolean? by settings.hasTmbCredentials.collectAsState(initial = null)
     var kind by remember { mutableStateOf<RealtimeKind?>(null) }
     LaunchedEffect(feedId) {
         kind = runCatching { repo.realtimeKind(feedId) }.getOrDefault(RealtimeKind.NONE)
     }
-    val ready = emtCredsOrNull != null && crtmOnOrNull != null && kind != null
+    val ready = emtCredsOrNull != null && crtmOnOrNull != null && tmbCredsOrNull != null && kind != null
     val hasEmtCreds = emtCredsOrNull == true
-    // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM.
-    val useCrtm = crtmOnOrNull == true && (kind == RealtimeKind.CRTM || (isEmt && emtCredsOrNull == false))
+    // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM. Valencia y Barcelona, su operador.
+    val live: LiveSource? = kind?.takeIf { ready }?.let {
+        liveSourceFor(it, crtmOn = crtmOnOrNull == true, emtCreds = hasEmtCreds, tmbCreds = tmbCredsOrNull == true)
+    }
+    val useCrtm = live != null && live != LiveSource.TMB_NEEDS_KEYS
     var crtm by remember { mutableStateOf<List<CrtmArrival>?>(null) }
     var crtmOkAt by remember { mutableStateOf<Long?>(null) }
     var crtmError by remember { mutableStateOf<String?>(null) }
@@ -119,13 +123,15 @@ fun StopScreen(
                         lineColors = runCatching { repo.lines(feedId) }.getOrDefault(emptyList())
                             .map { LineColors(it.lineId, it.shortName, it.color, it.textColor) }
                     }
-                    runCatching { repo.crtmArrivals(feedId, stop?.code?.takeIf { isEmt } ?: stopId, force) }
+                    runCatching { repo.liveArrivals(feedId, stop?.code?.takeIf { isEmt } ?: stopId, force) }
                         .onSuccess { crtm = it; crtmOkAt = nowEpoch(); crtmError = null }
                         .onFailure {
                             if (it is CancellationException) throw it
                             when (crtmFailure(it)) {
                                 CrtmFailure.UNSUPPORTED -> crtmUnsupported = true
-                                CrtmFailure.NETWORK -> crtmError = "No se ha podido consultar el tiempo real del CRTM."
+                                CrtmFailure.NETWORK -> crtmError = live?.failure ?: it.userMessage()
+                                // Claves rechazadas: el mensaje del núcleo dice qué hacer.
+                                CrtmFailure.AUTH -> crtmError = it.userMessage()
                             }
                         }
                 }
@@ -174,7 +180,8 @@ fun StopScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 when {
                     isEmt && hasEmtCreds -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
-                    useCrtm && !crtmUnsupported -> item { CrtmSection(crtm, crtmOkAt, crtmError, lineColors, now) }
+                    live == LiveSource.TMB_NEEDS_KEYS -> item { TmbKeysHint() }
+                    useCrtm && !crtmUnsupported && live != null -> item { CrtmSection(live, crtm, crtmOkAt, crtmError, lineColors, now) }
                     isEmt -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
                 }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
@@ -237,34 +244,49 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
     }
 }
 
-/** Llegadas en tiempo real del CRTM, con su atribución obligatoria. */
+/** Metro de Barcelona sin claves de TMB: cómo conseguirlas. */
 @Composable
-private fun CrtmSection(arrivals: List<CrtmArrival>?, okAt: Long?, error: String?, lines: List<LineColors>, now: Long) {
+private fun TmbKeysHint() {
+    GlassCard(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(LiveSource.TMB_NEEDS_KEYS.title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                "TMB solo da el tiempo real a usuarios registrados. Crea una aplicación gratuita en developer.tmb.cat y " +
+                    "pon su app_id y app_key en «Datos» → «Metro de Barcelona (TMB)».",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** Llegadas en tiempo real (CRTM, Metrovalencia o TMB), con su atribución obligatoria. */
+@Composable
+private fun CrtmSection(source: LiveSource, arrivals: List<CrtmArrival>?, okAt: Long?, error: String?, lines: List<LineColors>, now: Long) {
     val uriHandler = LocalUriHandler.current
     GlassCard(Modifier.padding(12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("En tiempo real (CRTM)", style = MaterialTheme.typography.titleSmall)
+            Text(source.title, style = MaterialTheme.typography.titleSmall)
             Text(
-                "Previsión del CRTM · Powered by CRTM",
+                source.credit,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 textDecoration = TextDecoration.Underline,
                 modifier = Modifier
-                    .clickable(onClickLabel = "Abrir crtm.es", role = Role.Button) {
+                    .clickable(onClickLabel = "Abrir " + source.url.removePrefix("https://"), role = Role.Button) {
                         // Sin navegador instalado openUri lanza una excepción: no debe cerrar la app.
-                        runCatching { uriHandler.openUri("https://www.crtm.es") }
+                        runCatching { uriHandler.openUri(source.url) }
                     }
                     .minimumInteractiveComponentSize()
                     .padding(vertical = 4.dp),
             )
             // Si la última consulta falló, la previsión anterior solo se enseña si es reciente y con aviso.
-            val notice = if (error != null) okAt?.let { staleNotice(it, now) } else null
+            val notice = if (error != null) okAt?.let { staleNotice(it, now, source.operator) } else null
             val list = arrivals?.takeIf { error == null || notice != null }?.let { upcoming(it, now) { a -> a.time } }
             if (notice != null) Text(notice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             when {
                 error != null && list.isNullOrEmpty() -> Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 list == null -> Text("Cargando…", style = MaterialTheme.typography.bodySmall)
-                list.isEmpty() -> Text("Sin previsión del CRTM para esta parada ahora mismo.", style = MaterialTheme.typography.bodySmall)
+                list.isEmpty() -> Text("Sin previsión para esta parada ahora mismo.", style = MaterialTheme.typography.bodySmall)
                 else -> list.forEach { a ->
                     val c = colorsFor(a.routeId, a.line, lines)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -319,5 +341,7 @@ fun attributionFor(feedId: String): String = when {
     feedId.startsWith("renfe") -> "Origen de los datos: Renfe Operadora. Horarios procesados por EgTrans; puede haber diferencias con la información oficial."
     feedId == "emt-madrid" -> "Powered by EMT de Madrid y CRTM · datos explotados por EgTrans."
     feedId.startsWith("crtm") -> "Powered by CRTM (www.crtm.es) · datos explotados por EgTrans."
+    feedId == "fgv-metrovalencia" -> "Origen de los datos: FGV. Próximas salidas: Ajuntament de València (CC BY 4.0). Datos procesados por EgTrans."
+    feedId == "tmb-metro" -> "Origen de los datos: Transports Metropolitans de Barcelona (TMB). Datos procesados por EgTrans."
     else -> "Powered by MITRAMS (www.transportes.gob.es) · datos explotados por EgTrans."
 }

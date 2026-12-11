@@ -27,6 +27,10 @@ pub enum RealtimeKind {
     EmtMadrid,
     /// Llegadas en tiempo real del CRTM (servicio de los widgets de crtm.es).
     Crtm,
+    /// Próximas salidas de Metrovalencia (datos abiertos del Ajuntament de València).
+    Metrovalencia,
+    /// Próximos trenes del Metro de Barcelona (iTransit de TMB, con la clave del usuario).
+    Tmb,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -40,6 +44,8 @@ pub struct FeedInfo {
     pub approx_size_mb: u32,
     /// Requiere la clave del Punto de Acceso Nacional (nap.transportes.gob.es).
     pub requires_nap_key: bool,
+    /// Requiere las claves de la aplicación del usuario en developer.tmb.cat.
+    pub requires_tmb_key: bool,
     pub attribution: String,
     pub license: String,
     /// Rellenado por el motor: si los datos están descargados.
@@ -51,7 +57,8 @@ pub struct FeedInfo {
     pub approximate_calendar: bool,
 }
 
-pub(crate) struct FeedDef {
+/// Una fuente del catálogo.
+pub struct FeedDef {
     pub id: &'static str,
     pub name: &'static str,
     pub operator: &'static str,
@@ -60,6 +67,9 @@ pub(crate) struct FeedDef {
     pub url: &'static str,
     pub approx_size_mb: u32,
     pub requires_nap_key: bool,
+    pub requires_tmb_key: bool,
+    /// Solo se importan las líneas de estos `route_type` (vacío: todas).
+    pub route_types: &'static [i64],
     pub attribution: &'static str,
     pub license: &'static str,
 }
@@ -70,7 +80,7 @@ const RENFE_ATTR: &str = "Origen de los datos: Renfe Operadora";
 const RENFE_LIC: &str = "Aviso legal de data.renfe.com (reutilización con cita de la fuente)";
 const NAP_LIC: &str = "Licencia del Punto de Acceso Nacional de Transporte Multimodal";
 
-pub(crate) const FEEDS: &[FeedDef] = &[
+pub const FEEDS: &[FeedDef] = &[
     FeedDef {
         id: "renfe-cercanias",
         name: "Cercanías (toda España)",
@@ -80,6 +90,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://ssl.renfe.com/ftransit/Fichero_CER_FOMENTO/fomento_transit.zip",
         approx_size_mb: 16,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: RENFE_ATTR,
         license: RENFE_LIC,
     },
@@ -92,6 +104,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://ssl.renfe.com/gtransit/Fichero_AV_LD/google_transit.zip",
         approx_size_mb: 4,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: RENFE_ATTR,
         license: RENFE_LIC,
     },
@@ -104,6 +118,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/5c7f2951962540d69ffe8f640d94c246/data",
         approx_size_mb: 2,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: CRTM_ATTR,
         license: CRTM_LIC,
     },
@@ -116,6 +132,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/aaed26cc0ff64b0c947ac0bc3e033196/data",
         approx_size_mb: 1,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: CRTM_ATTR,
         license: CRTM_LIC,
     },
@@ -128,6 +146,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/868df0e58fca47e79b942902dffd7da0/data",
         approx_size_mb: 21,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: "Powered by EMT de Madrid (www.emtmadrid.es) y CRTM (www.crtm.es) · datos explotados",
         license: CRTM_LIC,
     },
@@ -140,6 +160,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/885399f83408473c8d815e40c5e702b7/data",
         approx_size_mb: 74,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: CRTM_ATTR,
         license: CRTM_LIC,
     },
@@ -152,6 +174,8 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data",
         approx_size_mb: 20,
         requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: CRTM_ATTR,
         license: CRTM_LIC,
     },
@@ -164,17 +188,50 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         url: "https://nap.transportes.gob.es/api/Fichero/download/1766",
         approx_size_mb: 1,
         requires_nap_key: true,
+        requires_tmb_key: false,
+        route_types: &[],
         attribution: "Powered by MITRAMS (www.transportes.gob.es) · datos explotados",
         license: NAP_LIC,
     },
+    FeedDef {
+        id: "fgv-metrovalencia",
+        name: "Metrovalencia (metro y tranvía de Valencia)",
+        operator: "FGV",
+        mode: TransportMode::Metro,
+        realtime: RealtimeKind::Metrovalencia,
+        url: "https://www.metrovalencia.es/google_transit_feed/google_transit.zip",
+        approx_size_mb: 2,
+        requires_nap_key: false,
+        requires_tmb_key: false,
+        route_types: &[],
+        attribution: "Origen de los datos: Ferrocarrils de la Generalitat Valenciana (FGV) · \
+                      Próximas salidas: Ajuntament de València (CC BY 4.0)",
+        license: "Datos públicos de FGV; próximas salidas con licencia CC BY 4.0 del Ajuntament de València",
+    },
+    FeedDef {
+        id: "tmb-metro",
+        name: "Metro de Barcelona",
+        operator: "TMB",
+        mode: TransportMode::Metro,
+        realtime: RealtimeKind::Tmb,
+        // Las claves del usuario se añaden al descargar (tmb::gtfs_url).
+        url: "https://api.tmb.cat/v1/static/datasets/gtfs.zip",
+        approx_size_mb: 40,
+        requires_nap_key: false,
+        requires_tmb_key: true,
+        // 1 es el tipo básico de metro; 400-402, los tipos ampliados que usan algunos GTFS.
+        route_types: &[1, 400, 401, 402],
+        attribution: "Origen de los datos: Transports Metropolitans de Barcelona (TMB)",
+        license: "Condiciones del portal de desarrolladores de TMB (developer.tmb.cat)",
+    },
 ];
 
-pub(crate) fn find(id: &str) -> Option<&'static FeedDef> {
+pub fn find(id: &str) -> Option<&'static FeedDef> {
     FEEDS.iter().find(|f| f.id == id)
 }
 
 impl FeedDef {
-    pub(crate) fn info(&self) -> FeedInfo {
+    pub fn info(&self) -> FeedInfo {
         FeedInfo {
             id: self.id.into(),
             name: self.name.into(),
@@ -184,6 +241,7 @@ impl FeedDef {
             url: self.url.into(),
             approx_size_mb: self.approx_size_mb,
             requires_nap_key: self.requires_nap_key,
+            requires_tmb_key: self.requires_tmb_key,
             attribution: self.attribution.into(),
             license: self.license.into(),
             installed: false,

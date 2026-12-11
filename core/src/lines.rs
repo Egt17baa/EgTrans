@@ -12,6 +12,11 @@ use crate::queries::{feed_mode, haversine_m, natural_key, placeholders};
 
 const CERCANIAS: &str = "renfe-cercanias";
 const LARGA_DISTANCIA: &str = "renfe-ld";
+/// Redes que publican una ruta por variante (Metrovalencia) o pueden hacerlo (TMB):
+/// sus líneas se agrupan por número.
+const BY_NUMBER: [&str; 2] = ["fgv-metrovalencia", "tmb-metro"];
+/// En Metrovalencia el tranvía va en el mismo feed que el metro: secciones aparte.
+const METROVALENCIA: &str = "fgv-metrovalencia";
 /// Distancia máxima para considerar transbordo entre redes distintas.
 const TRANSFER_RADIUS_M: f64 = 250.0;
 /// Máximo de recorridos (sentidos y variantes) que se muestran por línea.
@@ -113,6 +118,7 @@ fn section_rank(feed: &str, section: &str) -> u8 {
     ];
     match feed {
         CERCANIAS => u8::from(section != "Madrid"),
+        METROVALENCIA => u8::from(section != "Metro"),
         LARGA_DISTANCIA => LD
             .iter()
             .position(|c| c.eq_ignore_ascii_case(section))
@@ -141,13 +147,14 @@ struct RouteRow {
     long_name: Option<String>,
     color: Option<String>,
     text_color: Option<String>,
+    route_type: i64,
     has_trips: bool,
     has_itinerary: bool,
 }
 
 fn all_routes(conn: &Connection, feed: &str) -> Result<Vec<RouteRow>> {
     let mut st = conn.prepare(
-        "SELECT r.route_id, COALESCE(r.short_name, ''), r.long_name, r.color, r.text_color,
+        "SELECT r.route_id, COALESCE(r.short_name, ''), r.long_name, r.color, r.text_color, r.route_type,
                 EXISTS (SELECT 1 FROM trips t WHERE t.feed = r.feed AND t.route_id = r.route_id),
                 EXISTS (SELECT 1 FROM line_itineraries i WHERE i.feed = r.feed AND i.route_id = r.route_id)
          FROM routes r WHERE r.feed = ?1",
@@ -160,8 +167,9 @@ fn all_routes(conn: &Connection, feed: &str) -> Result<Vec<RouteRow>> {
                 long_name: r.get(2)?,
                 color: r.get(3)?,
                 text_color: r.get(4)?,
-                has_trips: r.get(5)?,
-                has_itinerary: r.get(6)?,
+                route_type: r.get(5)?,
+                has_trips: r.get(6)?,
+                has_itinerary: r.get(7)?,
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -175,6 +183,8 @@ fn line_key(feed: &str, r: &RouteRow) -> (String, String) {
         (format!("{code}|{}", r.short_name), nucleo_name(code))
     } else if feed == LARGA_DISTANCIA {
         (r.route_id.clone(), r.short_name.clone())
+    } else if BY_NUMBER.contains(&feed) && !r.short_name.is_empty() {
+        (format!("n|{}", r.short_name), String::new())
     } else {
         (r.route_id.clone(), String::new())
     }
@@ -193,7 +203,10 @@ fn route_ids_for_line(conn: &Connection, feed: &str, line_id: &str) -> Result<Ve
 }
 
 /// Origen y destino del viaje más largo de cada grupo de rutas.
-fn endpoints_by_route(conn: &Connection, feed: &str) -> Result<HashMap<String, (String, String)>> {
+fn endpoints_by_route(
+    conn: &Connection,
+    feed: &str,
+) -> Result<HashMap<String, (String, String, i64)>> {
     let mut st = conn.prepare(
         "SELECT t.route_id, t.trip_id, COUNT(*) FROM trips t
          JOIN stop_times st ON st.feed = t.feed AND st.trip_id = t.trip_id
@@ -222,7 +235,7 @@ fn endpoints_by_route(conn: &Connection, feed: &str) -> Result<HashMap<String, (
          WHERE x.feed = ?1 AND x.trip_id = ?2 ORDER BY x.seq DESC LIMIT 1",
     )?;
     let mut out = HashMap::new();
-    for (route, (trip, _)) in best {
+    for (route, (trip, n)) in best {
         let a: Option<String> = first
             .query_row(params![feed, trip], |r| r.get(0))
             .optional()?;
@@ -230,7 +243,7 @@ fn endpoints_by_route(conn: &Connection, feed: &str) -> Result<HashMap<String, (
             .query_row(params![feed, trip], |r| r.get(0))
             .optional()?;
         if let (Some(a), Some(b)) = (a, b) {
-            out.insert(route, (a, b));
+            out.insert(route, (a, b, n));
         }
     }
     Ok(out)
@@ -290,6 +303,20 @@ pub fn lines_through_stops(
         .collect())
 }
 
+/// Votos de las variantes de una línea agrupada por número.
+#[derive(Default)]
+struct Votes {
+    color: HashMap<(Option<String>, Option<String>), u32>,
+    tram: HashMap<bool, u32>,
+}
+
+/// La opción con más votos (empates: la menor, para que el resultado sea estable).
+fn winner<K: Ord>(votes: HashMap<K, u32>) -> Option<(K, u32)> {
+    votes
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+}
+
 /// Líneas de una red, ordenadas por sección y número.
 pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
     // Renfe publica muchas rutas sin servicio en los días descargados: se omiten. En el resto
@@ -300,7 +327,9 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
         .filter(|r| r.has_trips || !renfe)
         .collect();
     // En Renfe el nombre largo falta o es poco útil: se calcula con el recorrido más largo.
-    let endpoints = if feed == CERCANIAS || feed == LARGA_DISTANCIA {
+    // En las redes agrupadas por número, el de cada variante tampoco sirve para la línea.
+    let by_number = BY_NUMBER.contains(&feed);
+    let endpoints = if feed == CERCANIAS || feed == LARGA_DISTANCIA || by_number {
         endpoints_by_route(conn, feed)?
     } else {
         HashMap::new()
@@ -308,28 +337,44 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
     let mode = feed_mode(feed);
     let mut by_key: HashMap<String, LineInfo> = HashMap::new();
     let mut order: Vec<String> = vec![];
+    // Por línea: recorrido más largo visto y votos de color y de tipo (metro o tranvía).
+    let mut longest: HashMap<String, i64> = HashMap::new();
+    let mut votes: HashMap<String, Votes> = HashMap::new();
     for r in &routes {
         let (key, section) = line_key(feed, r);
-        let long_name = endpoints
-            .get(&r.route_id)
-            .map(|(a, b)| {
-                if feed == CERCANIAS {
+        let ends = endpoints.get(&r.route_id);
+        let long_name = ends
+            .map(|(a, b, _)| {
+                if feed == CERCANIAS || by_number {
                     format!("{a} ⇄ {b}")
                 } else {
                     format!("{a} → {b}")
                 }
             })
             .or_else(|| r.long_name.clone().filter(|n| !n.trim().is_empty()));
+        if by_number {
+            // Las variantes sin viajes no votan si la línea tiene alguna con viajes.
+            let w = if r.has_trips { 1000 } else { 1 };
+            let v = votes.entry(key.clone()).or_default();
+            *v.color
+                .entry((r.color.clone(), r.text_color.clone()))
+                .or_default() += w;
+            *v.tram.entry(r.route_type == 0).or_default() += w;
+        }
         match by_key.get_mut(&key) {
             Some(existing) => {
-                if existing.long_name.is_none() {
+                let len = ends.map_or(0, |e| e.2);
+                let longer = by_number && len > longest.get(&key).copied().unwrap_or(0);
+                if long_name.is_some() && (existing.long_name.is_none() || longer) {
                     existing.long_name = long_name;
+                    longest.insert(key.clone(), len);
                 }
                 existing.has_schedule |= r.has_trips;
                 existing.has_itinerary |= r.has_itinerary;
             }
             None => {
                 order.push(key.clone());
+                longest.insert(key.clone(), ends.map_or(0, |e| e.2));
                 by_key.insert(
                     key.clone(),
                     LineInfo {
@@ -345,6 +390,22 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
                         has_itinerary: r.has_itinerary,
                     },
                 );
+            }
+        }
+    }
+    for (key, v) in votes {
+        let Some(line) = by_key.get_mut(&key) else {
+            continue;
+        };
+        if let Some(((color, text), _)) = winner(v.color) {
+            line.color = color;
+            line.text_color = text;
+        }
+        if feed == METROVALENCIA {
+            let tram = winner(v.tram).is_some_and(|(t, _)| t);
+            line.section = if tram { "Tranvía" } else { "Metro" }.to_string();
+            if tram {
+                line.mode = TransportMode::MetroLigero;
             }
         }
     }
@@ -763,6 +824,7 @@ mod tests {
             long_name: None,
             color: None,
             text_color: None,
+            route_type: 2,
             has_trips: true,
             has_itinerary: false,
         };

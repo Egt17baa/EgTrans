@@ -49,12 +49,15 @@ import uniffi.egtrans_core.LineStopMatch
 
 /** Orden de las redes en el selector: primero metro y tren, luego autobuses. */
 private val NETWORK_ORDER = listOf(
-    "crtm-metro", "crtm-metro-ligero", "renfe-cercanias", "renfe-ld", "ouigo", "emt-madrid", "crtm-interurbanos", "crtm-urbanos",
+    "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "tmb-metro",
+    "renfe-cercanias", "renfe-ld", "ouigo", "emt-madrid", "crtm-interurbanos", "crtm-urbanos",
 )
 
 fun networkLabel(feedId: String, fallback: String): String = when (feedId) {
-    "crtm-metro" -> "Metro"
+    "crtm-metro" -> "Metro de Madrid"
     "crtm-metro-ligero" -> "Metro Ligero y tranvía"
+    "fgv-metrovalencia" -> "Metro de Valencia"
+    "tmb-metro" -> "Metro de Barcelona"
     "renfe-cercanias" -> "Cercanías"
     "renfe-ld" -> "AVE y Larga distancia"
     "ouigo" -> "OUIGO"
