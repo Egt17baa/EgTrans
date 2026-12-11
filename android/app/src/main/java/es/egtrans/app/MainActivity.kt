@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,6 +38,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import es.egtrans.app.ui.common.AutoSyncBanner
 import es.egtrans.app.ui.lines.LineScreen
 import es.egtrans.app.ui.lines.LinesScreen
 import es.egtrans.app.ui.planner.PlannerScreen
@@ -149,7 +151,9 @@ private fun AppRoot(app: EgTransApp) {
             }
         },
     ) { pad ->
-        NavHost(nav, startDestination = "live", modifier = Modifier.padding(pad)) {
+        Column(Modifier.padding(pad)) {
+        AutoSyncBanner(app, visible = tabs.any { it.route == current })
+        NavHost(nav, startDestination = "live", modifier = Modifier.weight(1f)) {
             composable("live") {
                 LiveScreen(app.repository, onOpenTrip = { feed, trip -> nav.navigate(Routes.trip(feed, trip)) }, onGoToData = { nav.navigate("data") })
             }
@@ -209,6 +213,7 @@ private fun AppRoot(app: EgTransApp) {
                     onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) },
                 )
             }
+        }
         }
     }
     }

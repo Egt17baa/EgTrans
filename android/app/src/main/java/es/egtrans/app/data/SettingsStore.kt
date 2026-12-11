@@ -55,6 +55,11 @@ class SettingsStore(private val context: Context) {
         val palette = stringPreferencesKey("apariencia_paleta")
         val customSeed = stringPreferencesKey("apariencia_color")
         val recentTrips = stringPreferencesKey("planificador_recientes")
+        val autoSync = booleanPreferencesKey("auto_sync")
+        val autoInitialDone = booleanPreferencesKey("auto_inicial_hecha")
+        val deletedByUser = stringSetPreferencesKey("redes_borradas_a_mano")
+        val mobileDownloadOk = booleanPreferencesKey("descarga_datos_moviles")
+        val wifiOnlyInitial = booleanPreferencesKey("descarga_inicial_solo_wifi")
 
         /** Secretos guardados que no se han podido descifrar y hay que volver a pedir. */
         val unreadable = stringSetPreferencesKey("secretos_ilegibles")
@@ -87,6 +92,42 @@ class SettingsStore(private val context: Context) {
     suspend fun addRecentTrip(t: RecentTrip) {
         context.dataStore.edit {
             it[K.recentTrips] = RecentTrips.encode(RecentTrips.add(RecentTrips.decode(it[K.recentTrips].orEmpty()), t))
+        }
+    }
+
+    /** Descarga y actualización automáticas de horarios (activado por defecto). */
+    val autoSync: Flow<Boolean> = data.map { it[K.autoSync] ?: true }
+    val autoInitialDone: Flow<Boolean> = data.map { it[K.autoInitialDone] ?: false }
+
+    /** Redes que el usuario borró a mano: no se vuelven a descargar solas. */
+    val deletedByUser: Flow<Set<String>> = data.map { it[K.deletedByUser].orEmpty() }
+
+    /** El usuario aceptó la descarga inicial por datos móviles. */
+    val mobileDownloadOk: Flow<Boolean> = data.map { it[K.mobileDownloadOk] ?: false }
+
+    /** El usuario prefirió esperar al wifi para la descarga inicial. */
+    val wifiOnlyInitial: Flow<Boolean> = data.map { it[K.wifiOnlyInitial] ?: false }
+
+    suspend fun setAutoSync(on: Boolean) {
+        context.dataStore.edit { it[K.autoSync] = on }
+    }
+
+    suspend fun setAutoInitialDone() {
+        context.dataStore.edit { it[K.autoInitialDone] = true }
+    }
+
+    suspend fun setInitialDownloadChoice(mobileOk: Boolean) {
+        context.dataStore.edit {
+            it[K.mobileDownloadOk] = mobileOk
+            it[K.wifiOnlyInitial] = !mobileOk
+        }
+    }
+
+    /** Borrada a mano (true) o descargada a mano (false). */
+    suspend fun setDeletedByUser(feedId: String, deleted: Boolean) {
+        context.dataStore.edit {
+            val cur = it[K.deletedByUser].orEmpty()
+            it[K.deletedByUser] = if (deleted) cur + feedId else cur - feedId
         }
     }
 

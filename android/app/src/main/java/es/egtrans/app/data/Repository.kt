@@ -5,6 +5,8 @@ import java.security.cert.X509Certificate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.egtrans_core.RealtimeKind
 import uniffi.egtrans_core.CrtmArrival
@@ -36,9 +38,17 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     /** Últimas paradas cercanas: se conservan 10 minutos al cambiar de pestaña o abrir una parada. */
     val recentNearby = RecentValue<List<StopInfo>>(ttlMillis = 10 * 60_000L)
 
+    /** Una descarga cada vez: la manual y la automática no se pisan. */
+    private val syncLock = Mutex()
+
     suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
 
-    suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
+    /** Último día con horarios descargados de una red (AAAAMMDD), o null. */
+    suspend fun feedWindowEnd(feedId: String): Long? = withContext(io) { core.feedWindowEnd(feedId) }
+
+    suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = syncLock.withLock { syncFeedLocked(feedId, onProgress) }
+
+    private suspend fun syncFeedLocked(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
         recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
         try {
@@ -58,7 +68,9 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         }
     }
 
-    suspend fun deleteFeed(feedId: String) = withContext(io) {
+    suspend fun deleteFeed(feedId: String) = syncLock.withLock { deleteFeedLocked(feedId) }
+
+    private suspend fun deleteFeedLocked(feedId: String) = withContext(io) {
         recentNearby.clear()
         core.deleteFeed(feedId)
     }

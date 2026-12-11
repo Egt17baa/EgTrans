@@ -51,13 +51,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import es.egtrans.app.BuildConfig
+import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.data.Repository
+import es.egtrans.app.data.TMB_FEED
 import es.egtrans.app.data.Secret
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.modeIcon
 import java.time.Instant
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.coreVersion
@@ -86,6 +89,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     val errors = remember { mutableStateMapOf<String, String>() }
     val days by settings.daysAhead.collectAsState(initial = 3)
     val crtmOn by settings.crtmRealtime.collectAsState(initial = true)
+    val autoOn by settings.autoSync.collectAsState(initial = true)
     val appearance by settings.appearance.collectAsState(initial = AppearanceSettings())
 
     suspend fun reload() { feeds = runCatching { repo.feeds() }.getOrDefault(emptyList()) }
@@ -97,6 +101,8 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
         progress[f.id] = Progress("conectando", null)
         runCatching {
             repo.syncFeed(f.id) { stage, frac -> progress[f.id] = Progress(stage, frac) }
+            // Descargada a mano: vuelve a actualizarse sola.
+            settings.setDeletedByUser(f.id, deleted = false)
         }.onFailure { errors[f.id] = it.userMessage() }
         progress.remove(f.id)
         reload()
@@ -128,10 +134,39 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 FeedCard(f, progress[f.id], errors[f.id], onSync = { sync(f) }, onDelete = {
                     scope.launch {
                         errors.remove(f.id)
-                        runCatching { repo.deleteFeed(f.id) }.onFailure { errors[f.id] = "No se ha podido borrar: " + it.userMessage() }
+                        runCatching {
+                            repo.deleteFeed(f.id)
+                            // Borrada a mano: no se vuelve a descargar sola.
+                            settings.setDeletedByUser(f.id, deleted = true)
+                        }.onFailure { errors[f.id] = "No se ha podido borrar: " + it.userMessage() }
                         reload()
                     }
                 })
+            }
+            GlassCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = autoOn, role = Role.Switch, onValueChange = { on ->
+                            scope.launch {
+                                settings.setAutoSync(on)
+                                if (on) AutoSyncScheduler.schedulePeriodic(context) else AutoSyncScheduler.cancelAll(context)
+                            }
+                        })
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Actualizar horarios automáticamente", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "La primera vez se descargan los trenes y metros (unos 25 MB). Después, una vez al día y solo con " +
+                                "wifi, se actualizan los horarios que caducan en 2 días o menos. Las redes que borres no se vuelven " +
+                                "a descargar solas.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = autoOn, onCheckedChange = null)
+                }
             }
             GlassCard {
                 Column(Modifier.padding(12.dp)) {
@@ -310,6 +345,7 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
 @Composable
 private fun TmbCard(repo: Repository, settings: SettingsStore) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val savedAppId by settings.tmbAppId.collectAsState(initial = "")
     val has by settings.hasTmbCredentials.collectAsState(initial = false)
     val unreadable by settings.unreadableSecrets.collectAsState(initial = emptySet())
@@ -341,7 +377,18 @@ private fun TmbCard(repo: Repository, settings: SettingsStore) {
                                 settings.saveTmb(appId, appKey)
                                 appKey = ""
                                 repo.checkTmb()
-                            }.fold({ "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona." }, { it.userMessage() })
+                                // Con las claves comprobadas, el Metro de Barcelona se descarga solo.
+                                val tmb = repo.feeds().firstOrNull { it.id == TMB_FEED }
+                                settings.autoSync.first() && tmb != null && !tmb.installed &&
+                                    TMB_FEED !in settings.deletedByUser.first()
+                            }.fold(
+                                { queued ->
+                                    if (queued) AutoSyncScheduler.download(context, listOf(TMB_FEED))
+                                    if (queued) "Claves de TMB verificadas. Se está descargando el Metro de Barcelona."
+                                    else "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona."
+                                },
+                                { it.userMessage() },
+                            )
                         } finally {
                             checking = false
                         }
