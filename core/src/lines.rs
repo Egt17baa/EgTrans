@@ -231,6 +231,60 @@ fn endpoints_by_route(conn: &Connection, feed: &str) -> Result<HashMap<String, (
     Ok(out)
 }
 
+/// Línea que pasa por una estación que coincide con la búsqueda.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct LineStopMatch {
+    pub line_id: String,
+    /// Nombre de la estación encontrada, para mostrar «Pasa por …».
+    pub stop_name: String,
+}
+
+/// Líneas de una red que pasan por alguna estación cuyo nombre coincide con `query`
+/// (por palabras, sin «de», «la»...). Una entrada por línea, con la estación de nombre más corto.
+pub fn lines_through_stops(
+    conn: &Connection,
+    feed: &str,
+    query: &str,
+) -> Result<Vec<LineStopMatch>> {
+    let words = crate::text::search_words(query);
+    if words.is_empty() {
+        return Ok(vec![]);
+    }
+    ensure_stop_routes(conn)?;
+    let cond = crate::queries::words_condition("s.norm", 2, words.len());
+    let sql = format!(
+        // Una fila por ruta, con su estación de nombre más corto (SQLite toma `s.name`
+        // de la fila que da el mínimo).
+        "SELECT sr.route_id, s.name, MIN(length(s.name)) AS len FROM stops s
+         JOIN stop_routes sr ON sr.feed = s.feed AND sr.stop_id = s.stop_id
+         WHERE s.feed = ?1 AND {cond}
+         GROUP BY sr.route_id
+         ORDER BY len, s.name"
+    );
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&feed];
+    args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
+    let mut st = conn.prepare(&sql)?;
+    let hits: Vec<(String, String)> = st
+        .query_map(args.as_slice(), |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if hits.is_empty() {
+        return Ok(vec![]);
+    }
+    let keys: HashMap<String, String> = all_routes(conn, feed)?
+        .iter()
+        .map(|r| (r.route_id.clone(), line_key(feed, r).0))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
+    Ok(hits
+        .into_iter()
+        .filter_map(|(route, stop_name)| {
+            let line_id = keys.get(&route)?.clone();
+            seen.insert(line_id.clone())
+                .then_some(LineStopMatch { line_id, stop_name })
+        })
+        .collect())
+}
+
 /// Líneas de una red, ordenadas por sección y número.
 pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
     // Renfe publica muchas rutas sin servicio en los días descargados: se omiten. En el resto

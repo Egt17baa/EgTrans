@@ -133,17 +133,25 @@ const VISIBLE_STOP: &str = "s.location_type IN (0, 1)
 
 pub fn search_stops(conn: &Connection, query: &str, limit: u32) -> Result<Vec<StopInfo>> {
     let q = normalize(query);
-    if q.is_empty() {
+    let words = crate::text::search_words(query);
+    if words.is_empty() {
         return Ok(vec![]);
     }
+    // Cada palabra (sin «de», «la»...) debe ser el principio de una palabra del nombre;
+    // también vale, como antes, el texto entero dentro del nombre («martin» → Chamartín).
+    let all_words = words_condition("s.norm", 4, words.len());
     let sql = format!(
         "SELECT s.feed, s.stop_id, s.code, s.name, s.lat, s.lon FROM stops s
-         WHERE (s.norm LIKE '%' || ?1 || '%' OR s.code = ?2) AND {VISIBLE_STOP}
+         WHERE (({all_words}) OR s.norm LIKE '%' || ?1 || '%' OR s.code = ?2) AND {VISIBLE_STOP}
          ORDER BY (s.code = ?2) DESC, (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name)
          LIMIT ?3"
     );
     let mut st = conn.prepare(&sql)?;
-    let rows = st.query_map(params![q, query.trim(), limit], row_to_stop)?;
+    let code = query.trim().to_owned();
+    let limit = i64::from(limit);
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&q, &code, &limit];
+    args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
+    let rows = st.query_map(args.as_slice(), row_to_stop)?;
     let mut out = Vec::new();
     for r in rows {
         let mut s = r?;
@@ -151,6 +159,15 @@ pub fn search_stops(conn: &Connection, query: &str, limit: u32) -> Result<Vec<St
         out.push(s);
     }
     Ok(out)
+}
+
+/// `(' ' || col LIKE '% ' || ?n || '%') AND ...` con un parámetro por palabra desde `?first`.
+/// Las palabras ya están normalizadas (solo letras y números), así que no traen comodines.
+pub(crate) fn words_condition(column: &str, first: usize, count: usize) -> String {
+    (first..first + count)
+        .map(|i| format!("(' ' || {column}) LIKE '% ' || ?{i} || '%'"))
+        .collect::<Vec<_>>()
+        .join(" AND ")
 }
 
 fn row_to_stop(r: &rusqlite::Row<'_>) -> rusqlite::Result<StopInfo> {

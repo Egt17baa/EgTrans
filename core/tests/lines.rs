@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write};
 
-use egtrans_core::{db, import::import_zip, lines, timeutil::Date};
+use egtrans_core::{db, import::import_zip, lines, queries, timeutil::Date};
 use zip::write::SimpleFileOptions;
 
 fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
@@ -223,4 +223,41 @@ fn delete_feed_clears_transfers() {
         )
         .unwrap();
     assert_eq!(n, 0);
+}
+
+#[test]
+fn stop_search_ignores_filler_words_and_word_order() {
+    let (_d, conn) = setup();
+    let names = |q: &str| -> Vec<String> {
+        queries::search_stops(&conn, q, 20)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
+    };
+    assert!(names("la pacif").contains(&"Pacifico".to_string()));
+    assert!(names("de opor").contains(&"Oporto".to_string()));
+    assert!(names("sol pacifico").is_empty());
+    // Como antes: un trozo de palabra también encuentra la parada.
+    assert!(names("acifi").contains(&"Pacifico".to_string()));
+}
+
+#[test]
+fn finds_lines_through_a_station() {
+    let (_d, conn) = setup();
+    let found = lines::lines_through_stops(&conn, "crtm-metro", "de pacif").unwrap();
+    let mut ids: Vec<&str> = found.iter().map(|m| m.line_id.as_str()).collect();
+    ids.sort();
+    assert_eq!(ids, ["L1", "L6"]);
+    assert!(found.iter().all(|m| m.stop_name == "Pacifico"));
+    assert!(
+        lines::lines_through_stops(&conn, "crtm-metro", "zzz")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        lines::lines_through_stops(&conn, "crtm-metro", " ")
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -275,6 +275,15 @@ impl EgTrans {
         crate::lines::lines(&lock(&self.conn), &feed_id)
     }
 
+    /// Líneas de una red que pasan por una estación que coincide con la búsqueda.
+    pub fn lines_through_stops(
+        &self,
+        feed_id: String,
+        query: String,
+    ) -> Result<Vec<crate::lines::LineStopMatch>> {
+        crate::lines::lines_through_stops(&lock(&self.conn), &feed_id, &query)
+    }
+
     /// Paradas en orden de cada sentido de una línea, con transbordos.
     pub fn line_details(
         &self,
