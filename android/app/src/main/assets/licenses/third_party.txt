@@ -3,7 +3,7 @@ AVISOS DE LICENCIAS DE TERCEROS — EgTrans
 
 Dependencias Android
 ------------------------------------------------------------
-AndroidX (core, activity, lifecycle, navigation, datastore)
+AndroidX (core, activity, lifecycle, navigation, datastore, work, room, sqlite)
   Licencia: Apache-2.0
   https://developer.android.com/jetpack/androidx
 

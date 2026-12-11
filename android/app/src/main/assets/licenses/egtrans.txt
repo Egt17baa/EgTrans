@@ -23,6 +23,7 @@ Componentes destacados:
 - JNA — Apache-2.0 (licencia elegida de entre Apache-2.0 / LGPL-2.1+).
 - Haze (Chris Banes) — Apache-2.0. Efecto de cristal esmerilado.
 - AndroidX y Jetpack Compose — Apache-2.0.
+- WorkManager y Room (AndroidX) — Apache-2.0. Descarga automática de horarios.
 
 Datos: EgTrans no distribuye datos de transporte. Cada dispositivo los
 descarga de las fuentes oficiales; ver DATA_SOURCES.md.
