@@ -1,5 +1,7 @@
 # Planificador de trayectos y descarga automática — diseño
 
+Estado: pendiente de aprobación del usuario.
+
 Fecha: 11/12/2026 · Versión objetivo: 0.6.0
 
 ## Intención
@@ -108,6 +110,16 @@ plan_journeys(origin: PlaceRef, destination: PlaceRef, time: i64,
   de ahí se marcan `approximate = true`.
 - **`untimed_trips`**: solo se usa su primera salida como salida desde esa parada; no se
   permite subir ni bajar en paradas sin hora (no se inventan horas).
+- **Líneas sin horarios** (decisión del usuario, opción 1). Es el caso de la línea 3 de Metro
+  de Madrid, que el feed del CRTM publica sin viajes: solo guarda su recorrido en
+  `line_itineraries`.
+  - **No se usan** para calcular; no se inventan horas.
+  - Cuando una estación del origen o del destino está en una de esas líneas (según
+    `line_itineraries`, que se puede cruzar con `itineraries::routes_without_trips`), cada
+    `Journey` lleva un aviso en `notices: Vec<String>`. Por ejemplo: «La línea 3 no tiene
+    horarios en los datos del CRTM; puede haber un camino más corto por ella».
+  - La app lo muestra encima de los resultados.
+  - Si no hay ningún resultado, se muestra el mismo aviso en vez de «sin trayectos».
 - Días de servicio: se consideran el día anterior (viajes después de medianoche) y el del
   día pedido, igual que `queries::departures`.
 - **Varias alternativas** (decisión del diseñador): RAPTOR por rango de horas. Se buscan
@@ -122,7 +134,8 @@ plan_journeys(origin: PlaceRef, destination: PlaceRef, time: i64,
 Tipos devueltos:
 
 ```text
-Journey { departure: i64, arrival: i64, transfers: u32, approximate: bool, legs: Vec<Leg> }
+Journey { departure: i64, arrival: i64, transfers: u32, approximate: bool, legs: Vec<Leg>,
+          notices: Vec<String> }
 Leg = Ride { feed_id, route_id, line, color, text_color, mode, headsign,
              from: StopRef, to: StopRef, departure: i64, arrival: i64,
              stops: Vec<StopTime>, approximate: bool }
@@ -213,7 +226,7 @@ nombre, redes, `PlaceRef` y las líneas que pasan (reutilizando
 - **Barcelona en Cercanías**: Rodalies de Catalunya puede no estar en el GTFS de Renfe
   Cercanías; hay que comprobarlo con los datos reales antes de prometer Rodalies + Metro.
 - **Metro de Madrid** solo tiene frecuencias en el feed del CRTM: las horas de esos tramos
-  son aproximadas y se marcan así.
+  son aproximadas y se marcan así. La línea 3 no tiene horarios y queda fuera, con aviso.
 - **Memoria y tiempo** en Madrid (Cercanías Madrid + Metro + ML): hay que medirlo; si pasa
   de 2 s, cachear los patrones del día.
 - Licencias de FGV y TMB siguen pendientes de confirmar (ver DATA_SOURCES.md).
