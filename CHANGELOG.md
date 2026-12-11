@@ -1,6 +1,24 @@
 # Cambios
 
-## v0.3.0 — Sin publicar
+## v0.4.0 — Sin publicar
+
+### Novedades
+- **Tiempo real del CRTM** en la pantalla de cada parada: próximas llegadas
+  previstas de **Metro de Madrid** (también la línea 3, aunque no tenga
+  horarios en los datos oficiales), **Metro Ligero**, **autobuses
+  interurbanos y urbanos** y de la **EMT** si no tienes cuenta de
+  MobilityLabs. Con el color de cada línea, los minutos que faltan y la hora.
+  - Se consulta al abrir la parada y al deslizar hacia abajo; como mucho una
+    vez cada 10 segundos por parada y con 30 segundos de caché.
+  - Se puede desactivar en Datos y ajustes → «Tiempo real del CRTM».
+  - Es un servicio del CRTM sin documentar: puede cambiar o dejar de
+    funcionar. Powered by CRTM.
+
+### Arreglos
+- **Paradas cercanas:** ya no se pierden al cambiar a Líneas, En directo o
+  Datos, ni al abrir una parada y volver. Se conservan 10 minutos.
+
+## v0.3.0 — 11/12/2026
 
 ### Novedades
 - **Apariencia** (Datos y ajustes → Apariencia), con vista previa en vivo:

@@ -18,7 +18,10 @@ fn main() {
             Ok(list) => {
                 println!("{feed} {stop}: {} llegadas", list.len());
                 for a in list.iter().take(4) {
-                    println!("  {} ({}) → {} a las {}", a.line, a.route_id, a.destination, a.time);
+                    println!(
+                        "  {} ({}) → {} a las {}",
+                        a.line, a.route_id, a.destination, a.time
+                    );
                 }
             }
             Err(e) => println!("{feed} {stop}: error {e}"),
@@ -26,5 +29,8 @@ fn main() {
     }
     let t = std::time::Instant::now();
     let _ = core.crtm_arrivals("crtm-metro".into(), "par_4_271".into(), true);
-    println!("segunda consulta forzada al momento: {:?} (debe venir de la caché)", t.elapsed());
+    println!(
+        "segunda consulta forzada al momento: {:?} (debe venir de la caché)",
+        t.elapsed()
+    );
 }

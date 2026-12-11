@@ -26,6 +26,9 @@ Componentes destacados:
 
 Datos: EgTrans no distribuye datos de transporte. Cada dispositivo los
 descarga de las fuentes oficiales; ver DATA_SOURCES.md.
+Tiempo real de Metro, Metro Ligero, autobuses interurbanos, urbanos y EMT:
+previsión del Consorcio Regional de Transportes de Madrid. Powered by CRTM
+(www.crtm.es) · datos explotados. Servicio sin documentar: puede cambiar.
 Mapas: © OpenStreetMap contributors (ODbL), © OpenMapTiles, teselas de
 OpenFreeMap.
 
