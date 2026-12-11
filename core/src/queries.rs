@@ -47,12 +47,51 @@ pub fn train_number(feed: &str, trip_id: &str, short_name: Option<&str>) -> Opti
     None
 }
 
+/// La parada pedida y sus andenes. Si es una estación, también los andenes que
+/// el feed dejó sin `parent_station` pero tienen su mismo nombre y están a
+/// pocos metros (en el GTFS del CRTM pasa en Carabanchel, Laguna, Acacias...).
 fn stop_and_children(conn: &Connection, feed: &str, stop_id: &str) -> Result<Vec<String>> {
     let mut st =
         conn.prepare_cached("SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2")?;
     let mut ids: Vec<String> = st
         .query_map(params![feed, stop_id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    let station = conn
+        .prepare_cached(
+            "SELECT norm, lat, lon FROM stops WHERE feed = ?1 AND stop_id = ?2 AND location_type = 1",
+        )?
+        .query_row(params![feed, stop_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?, r.get::<_, Option<f64>>(2)?))
+        })
+        .optional()?;
+    if let Some((norm, Some(lat), Some(lon))) = station {
+        let (dlat, dlon) = crate::lines::bbox(lat, crate::lines::SAME_STATION_RADIUS_M);
+        let mut orphans = conn.prepare_cached(
+            "SELECT stop_id, lat, lon FROM stops
+             WHERE feed = ?1 AND parent IS NULL AND location_type = 0 AND norm = ?2
+               AND lat BETWEEN ?3 AND ?4 AND lon BETWEEN ?5 AND ?6",
+        )?;
+        let found = orphans
+            .query_map(
+                params![feed, norm, lat - dlat, lat + dlat, lon - dlon, lon + dlon],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, f64>(2)?,
+                    ))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.extend(
+            found
+                .into_iter()
+                .filter(|(_, a, b)| {
+                    haversine_m(lat, lon, *a, *b) <= crate::lines::SAME_STATION_RADIUS_M
+                })
+                .map(|(id, _, _)| id),
+        );
+    }
     ids.push(stop_id.to_string());
     Ok(ids)
 }
@@ -257,6 +296,7 @@ pub fn departures(
              WHERE st.feed = ?1 AND st.dep BETWEEN ?3 AND ?4 AND st.stop_id IN ({in_ids})
                AND {not_last}
                AND NOT EXISTS (SELECT 1 FROM frequencies f WHERE f.feed = st.feed AND f.trip_id = st.trip_id)
+               AND NOT EXISTS (SELECT 1 FROM untimed_trips u WHERE u.feed = st.feed AND u.trip_id = st.trip_id AND st.seq > u.first_seq)
              ORDER BY st.dep LIMIT 300"
         );
         let mut vals: Vec<Value> =
@@ -337,6 +377,23 @@ pub fn departures(
     }
 
     out.retain(|d| d.best_time() >= now - 30);
+    // Las líneas circulares (Metro 6 y 12) llevan el mismo destino en los dos
+    // sentidos: se indica la siguiente estación para distinguirlos.
+    let mut circular: HashMap<(String, String), Option<String>> = HashMap::new();
+    for d in &mut out {
+        let key = (d.trip_id.clone(), d.stop_id.clone());
+        let next = match circular.get(&key) {
+            Some(v) => v.clone(),
+            None => {
+                let v = circular_next_stop(conn, feed, &d.trip_id, &d.stop_id)?;
+                circular.insert(key, v.clone());
+                v
+            }
+        };
+        if let Some(next) = next {
+            d.headsign = format!("Circular → {next}");
+        }
+    }
     out.sort_by_key(|d| (d.best_time(), d.line.clone()));
     // Los tramos de frecuencias de distintos viajes plantilla pueden solaparse.
     let mut seen = std::collections::HashSet::new();
@@ -347,6 +404,15 @@ pub fn departures(
                 d.headsign.clone(),
                 d.scheduled,
                 String::new(),
+            )
+        } else if let Some(num) = &d.train_number {
+            // Renfe publica a veces el mismo tren dos veces (el recorrido entero
+            // y un tramo con el mismo número y horario).
+            (
+                format!("tren:{num}"),
+                d.stop_id.clone(),
+                d.scheduled,
+                d.service_date.to_string(),
             )
         } else {
             (
@@ -360,6 +426,44 @@ pub fn departures(
     });
     out.truncate(limit as usize);
     Ok(out)
+}
+
+/// Si el viaje empieza y acaba en la misma estación (línea circular), nombre de
+/// la parada siguiente a `stop_id`.
+fn circular_next_stop(
+    conn: &Connection,
+    feed: &str,
+    trip_id: &str,
+    stop_id: &str,
+) -> Result<Option<String>> {
+    let ends: Option<(String, String)> = conn
+        .prepare_cached(
+            "SELECT
+               (SELECT s.norm FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+                 WHERE x.feed = ?1 AND x.trip_id = ?2 ORDER BY x.seq LIMIT 1),
+               (SELECT s.norm FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+                 WHERE x.feed = ?1 AND x.trip_id = ?2 ORDER BY x.seq DESC LIMIT 1)",
+        )?
+        .query_row(params![feed, trip_id], |r| {
+            Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?) {
+                (Some(a), Some(b)) => Some((a, b)),
+                _ => None,
+            })
+        })?;
+    match ends {
+        Some((first, last)) if first == last => {}
+        _ => return Ok(None),
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT s.name FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+             WHERE x.feed = ?1 AND x.trip_id = ?2
+               AND x.seq > (SELECT MIN(y.seq) FROM stop_times y WHERE y.feed = ?1 AND y.trip_id = ?2 AND y.stop_id = ?3)
+             ORDER BY x.seq LIMIT 1",
+        )?
+        .query_row(params![feed, trip_id, stop_id], |r| r.get::<_, String>(0))
+        .optional()?
+)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -474,6 +578,13 @@ pub fn trip_details(
         .optional()?
         .ok_or_else(|| CoreError::not_found(format!("viaje {trip_id}")))?;
 
+    let first_timed_only: Option<i64> = conn
+        .query_row(
+            "SELECT first_seq FROM untimed_trips WHERE feed = ?1 AND trip_id = ?2",
+            params![feed, trip_id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let mut st = conn.prepare_cached(
         "SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, st.seq, st.arr, st.dep
          FROM stop_times st LEFT JOIN stops s ON s.feed = st.feed AND s.stop_id = st.stop_id
@@ -487,6 +598,8 @@ pub fn trip_details(
                 lat: r.get(2)?,
                 lon: r.get(3)?,
                 seq: r.get(4)?,
+                time_known: first_timed_only
+                    .is_none_or(|f| r.get::<_, i64>(4).is_ok_and(|q| q <= f)),
                 scheduled_arrival: base + r.get::<_, i64>(5)?,
                 scheduled_departure: base + r.get::<_, i64>(6)?,
                 estimated_arrival: None,
@@ -660,12 +773,113 @@ pub fn live_trains(
             has_schedule,
         });
     }
+    // Renfe publica a veces un mismo tren con varios viajes (el recorrido
+    // completo y tramos): se deja uno por vehículo, el que tiene horario y más
+    // paradas.
+    let mut stops_count =
+        conn.prepare_cached("SELECT COUNT(*) FROM stop_times WHERE feed = ?1 AND trip_id = ?2")?;
+    let mut best: HashMap<String, (bool, i64, usize)> = HashMap::new();
+    let mut keep = vec![true; out.len()];
+    for (i, (t, v)) in out.iter().zip(&rt.vehicles).enumerate() {
+        let Some(vid) = v.vehicle_id.clone().or_else(|| t.train_number.clone()) else {
+            continue;
+        };
+        let n: i64 = stops_count.query_row(params![feed, t.trip_id], |r| r.get(0))?;
+        let score = (t.has_schedule, n);
+        match best.get(&vid) {
+            Some(&(h, m, _)) if (h, m) >= score => keep[i] = false,
+            Some(&(_, _, j)) => {
+                keep[j] = false;
+                best.insert(vid, (score.0, score.1, i));
+            }
+            None => {
+                best.insert(vid, (score.0, score.1, i));
+            }
+        }
+    }
+    let mut keep = keep.into_iter();
+    out.retain(|_| keep.next().unwrap_or(true));
     out.sort_by(|a, b| {
         natural_key(&a.line)
             .cmp(&natural_key(&b.line))
             .then(a.train_number.cmp(&b.train_number))
     });
     Ok(out)
+}
+
+/// Enlaza los viajes del tiempo real con los del horario descargado.
+///
+/// Renfe termina los `trip_id` de AVE y larga distancia con una fecha
+/// ("0306212026-12-10") que cambia cada vez que regenera el fichero de horarios,
+/// así que en cuanto el horario descargado tiene un día deja de coincidir con el
+/// tiempo real. Si un viaje no existe tal cual, se busca el mismo tren y variante
+/// con otra fecha, prefiriendo el que circula hoy o ayer.
+pub fn match_static_trips(
+    conn: &Connection,
+    feed: &str,
+    rt: &mut RtSnapshot,
+    now: i64,
+) -> Result<()> {
+    let today = local_date(now);
+    let days = [date_to_int(today), date_to_int(add_days(today, -1))];
+    let mut exists = conn.prepare_cached("SELECT 1 FROM trips WHERE feed = ?1 AND trip_id = ?2")?;
+    let mut similar = conn.prepare_cached(
+        "SELECT t.trip_id FROM trips t
+         WHERE t.feed = ?1 AND t.trip_id > ?2 AND t.trip_id < ?2 || '~' AND length(t.trip_id) = length(?2) + 10
+         ORDER BY EXISTS (SELECT 1 FROM service_dates sd WHERE sd.feed = t.feed AND sd.service_id = t.service_id
+                          AND sd.date IN (?3, ?4)) DESC, t.trip_id DESC
+         LIMIT 1",
+    )?;
+    let mut cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut resolve = |id: &str| -> Result<Option<String>> {
+        if let Some(v) = cache.get(id) {
+            return Ok(v.clone());
+        }
+        let found = if exists.exists(params![feed, id])? {
+            None
+        } else {
+            match dated_prefix(id) {
+                Some(prefix) => similar
+                    .query_row(params![feed, prefix, days[0], days[1]], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?,
+                None => None,
+            }
+        };
+        cache.insert(id.to_string(), found.clone());
+        Ok(found)
+    };
+    for v in &mut rt.vehicles {
+        if let Some(id) = resolve(&v.trip_id)? {
+            v.trip_id = id;
+        }
+    }
+    let ids: Vec<String> = rt.trips.keys().cloned().collect();
+    for old in ids {
+        if let Some(new) = resolve(&old)? {
+            if !rt.trips.contains_key(&new) {
+                if let Some(t) = rt.trips.remove(&old) {
+                    rt.trips.insert(new, t);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// "0306212026-12-10" → "030621": quita la fecha AAAA-MM-DD del final.
+fn dated_prefix(id: &str) -> Option<&str> {
+    let cut = id.len().checked_sub(10)?;
+    let tail = id.get(cut..)?.as_bytes();
+    let ok = tail.iter().enumerate().all(|(i, c)| {
+        if i == 4 || i == 7 {
+            *c == b'-'
+        } else {
+            c.is_ascii_digit()
+        }
+    });
+    (ok && cut > 0).then(|| &id[..cut])
 }
 
 pub fn alerts(network: RailNetwork, rt: &RtSnapshot, now: i64) -> Vec<ServiceAlert> {

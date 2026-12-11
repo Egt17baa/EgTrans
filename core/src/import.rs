@@ -12,7 +12,8 @@ use rusqlite::{Connection, params};
 use crate::error::{CoreError, Result};
 use crate::text::{normalize, pretty_name};
 use crate::timeutil::{
-    Date, add_days, date_to_int, now_epoch, parse_gtfs_date, parse_gtfs_time, weekday_index,
+    Date, add_days, date_to_int, int_to_date, now_epoch, parse_gtfs_date, parse_gtfs_time,
+    weekday_index,
 };
 
 /// Avisos de progreso de la importación.
@@ -100,10 +101,9 @@ fn read_calendar<R: Read + Seek>(
     start: Date,
     end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
-    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
-    // Patrón semanal por servicio, para el modo aproximado.
-    let mut weekly: HashMap<String, [bool; 7]> = HashMap::new();
-    let mut added_by_weekday: HashMap<String, [bool; 7]> = HashMap::new();
+    // Periodos semanales (calendar.txt) y excepciones (calendar_dates.txt).
+    let mut periods: Vec<(String, [bool; 7], Date, Date)> = Vec::new();
+    let mut exceptions: Vec<(String, Date, bool)> = Vec::new();
 
     if let Some(f) = open_entry(zip, "calendar.txt")? {
         let mut t = Table::new(f)?;
@@ -119,66 +119,125 @@ fn read_calendar<R: Read + Seek>(
         ]
         .map(|d| t.idx(d));
         while t.next()? {
-            let id = t.get(sid).to_string();
             let mut mask = [false; 7];
             for (i, d) in days.iter().enumerate() {
                 mask[i] = t.get(*d) == "1";
             }
-            let (Some(s), Some(e)) = (parse_gtfs_date(t.get(sd)), parse_gtfs_date(t.get(ed)))
-            else {
-                continue;
-            };
-            let mut d = start.max(s);
-            while d <= end.min(e) {
-                if mask[weekday_index(d)] {
-                    active.entry(id.clone()).or_default().insert(date_to_int(d));
-                }
-                d = add_days(d, 1);
+            if let (Some(s), Some(e)) = (parse_gtfs_date(t.get(sd)), parse_gtfs_date(t.get(ed))) {
+                periods.push((t.get(sid).to_string(), mask, s, e));
             }
-            weekly.insert(id, mask);
         }
     }
     if let Some(f) = open_entry(zip, "calendar_dates.txt")? {
         let mut t = Table::new(f)?;
         let (sid, dt, ex) = (t.idx("service_id"), t.idx("date"), t.idx("exception_type"));
         while t.next()? {
-            let Some(date) = parse_gtfs_date(t.get(dt)) else {
-                continue;
-            };
-            let id = t.get(sid);
-            let added = t.get(ex) == "1";
-            if added {
-                added_by_weekday.entry(id.to_string()).or_default()[weekday_index(date)] = true;
-            }
-            if date < start || date > end {
-                continue;
-            }
-            if added {
-                active
-                    .entry(id.to_string())
-                    .or_default()
-                    .insert(date_to_int(date));
-            } else if let Some(set) = active.get_mut(id) {
-                set.remove(&date_to_int(date));
+            if let Some(date) = parse_gtfs_date(t.get(dt)) {
+                exceptions.push((t.get(sid).to_string(), date, t.get(ex) == "1"));
             }
         }
     }
-    active.retain(|_, v| !v.is_empty());
+
+    let active = services_by_date(&periods, &exceptions, start, end);
     if !active.is_empty() {
-        return Ok((active, false));
+        return Ok((invert(active), false));
     }
-    // El feed está caducado o aún no ha empezado: horarios aproximados por
-    // día de la semana para no dejar al usuario sin información.
-    for (id, mask) in weekly.into_iter().chain(added_by_weekday) {
-        let mut d = start;
-        while d <= end {
-            if mask[weekday_index(d)] {
+    // El feed está caducado o aún no ha empezado: horarios aproximados por día
+    // de la semana para no dejar al usuario sin información. Para cada día se
+    // toma el conjunto de servicios más habitual de ese día en todo el feed
+    // (así un festivo que cayó en jueves no añade su horario a todos los jueves).
+    let Some(first) = periods
+        .iter()
+        .map(|p| p.2)
+        .chain(exceptions.iter().map(|e| e.1))
+        .min()
+    else {
+        return Ok((HashMap::new(), true));
+    };
+    let last = periods
+        .iter()
+        .map(|p| p.3)
+        .chain(exceptions.iter().map(|e| e.1))
+        .max()
+        .unwrap_or(first);
+    // Como mucho los dos últimos años del feed.
+    let first = first.max(add_days(last, -730));
+    let history = services_by_date(&periods, &exceptions, first, last);
+    let mut counts: [HashMap<Vec<String>, (usize, i64)>; 7] = Default::default();
+    for (date, services) in &history {
+        let mut set: Vec<String> = services.iter().cloned().collect();
+        set.sort();
+        let Some(day) = int_to_date(*date) else {
+            continue;
+        };
+        let wd = weekday_index(day);
+        let e = counts[wd].entry(set).or_insert((0, 0));
+        e.0 += 1;
+        e.1 = e.1.max(*date);
+    }
+    // El más frecuente; en caso de empate, el más reciente.
+    let usual: Vec<Option<Vec<String>>> = counts
+        .iter()
+        .map(|c| {
+            c.iter()
+                .max_by_key(|(_, (n, last))| (*n, *last))
+                .map(|(set, _)| set.clone())
+        })
+        .collect();
+    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
+    let mut d = start;
+    while d <= end {
+        if let Some(set) = &usual[weekday_index(d)] {
+            for id in set {
                 active.entry(id.clone()).or_default().insert(date_to_int(d));
+            }
+        }
+        d = add_days(d, 1);
+    }
+    Ok((active, true))
+}
+
+/// Servicios que circulan cada día entre `from` y `to` (fecha → servicios).
+fn services_by_date(
+    periods: &[(String, [bool; 7], Date, Date)],
+    exceptions: &[(String, Date, bool)],
+    from: Date,
+    to: Date,
+) -> HashMap<i64, HashSet<String>> {
+    let mut out: HashMap<i64, HashSet<String>> = HashMap::new();
+    for (id, mask, s, e) in periods {
+        let mut d = from.max(*s);
+        while d <= to.min(*e) {
+            if mask[weekday_index(d)] {
+                out.entry(date_to_int(d)).or_default().insert(id.clone());
             }
             d = add_days(d, 1);
         }
     }
-    Ok((active, true))
+    for (id, date, added) in exceptions {
+        if *date < from || *date > to {
+            continue;
+        }
+        let key = date_to_int(*date);
+        if *added {
+            out.entry(key).or_default().insert(id.clone());
+        } else if let Some(set) = out.get_mut(&key) {
+            set.remove(id);
+        }
+    }
+    out.retain(|_, v| !v.is_empty());
+    out
+}
+
+/// fecha → servicios  ⇒  servicio → fechas.
+fn invert(by_date: HashMap<i64, HashSet<String>>) -> HashMap<String, HashSet<i64>> {
+    let mut out: HashMap<String, HashSet<i64>> = HashMap::new();
+    for (date, services) in by_date {
+        for id in services {
+            out.entry(id).or_default().insert(date);
+        }
+    }
+    out
 }
 
 pub fn import_zip<R: Read + Seek>(
@@ -354,6 +413,8 @@ pub fn import_zip<R: Read + Seek>(
         progress.report("horarios", total, total);
     }
 
+    repair_constant_times(&tx, feed)?;
+
     if let Some(f) = open_entry(&mut zip, "frequencies.txt")? {
         let mut t = Table::new(f)?;
         let (tid, st, et, hw) = (
@@ -380,6 +441,8 @@ pub fn import_zip<R: Read + Seek>(
         }
     }
 
+    drop_informative_frequencies(&tx, feed)?;
+
     tx.execute(
         "INSERT OR REPLACE INTO feeds(feed, imported_at, window_start, window_end, approx_calendar) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx],
@@ -388,6 +451,141 @@ pub fn import_zip<R: Read + Seek>(
     crate::db::build_stop_routes(&tx, feed)?;
     tx.commit()?;
     Ok(stats)
+}
+
+/// Hora de salida escrita en el identificador del viaje ("…_09:35:00_…"), como
+/// hace el CRTM en los interurbanos.
+fn start_from_trip_id(trip_id: &str) -> Option<i64> {
+    let b = trip_id.as_bytes();
+    (0..b.len().saturating_sub(7)).find_map(|i| {
+        let w = &b[i..i + 8];
+        let digits = [0, 1, 3, 4, 6, 7].iter().all(|&k| w[k].is_ascii_digit());
+        if !(digits && w[2] == b':' && w[5] == b':') {
+            return None;
+        }
+        let n = |k: usize| i64::from(w[k] - b'0') * 10 + i64::from(w[k + 1] - b'0');
+        (n(3) < 60 && n(6) < 60).then(|| n(0) * 3600 + n(3) * 60 + n(6))
+    })
+}
+
+/// El GTFS de interurbanos del CRTM trae miles de viajes con la misma hora en
+/// todas las paradas (casi siempre 01:00, un relleno). Si otro viaje de la misma
+/// línea hace las mismas paradas con horas reales, se copian sus tiempos desde la
+/// hora de salida del viaje; si no, solo se conserva la salida de cabecera.
+fn repair_constant_times(conn: &Connection, feed: &str) -> Result<()> {
+    let bad: Vec<(String, String, i64)> = conn
+        .prepare(
+            "SELECT st.trip_id, t.route_id, MIN(st.dep) FROM stop_times st
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             WHERE st.feed = ?1 GROUP BY st.trip_id
+             HAVING COUNT(*) > 2 AND MIN(st.dep) = MAX(st.dep) AND MIN(st.arr) = MAX(st.arr)",
+        )?
+        .query_map(params![feed], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let bad_ids: HashSet<&str> = bad.iter().map(|b| b.0.as_str()).collect();
+    let routes: HashSet<&str> = bad.iter().map(|b| b.1.as_str()).collect();
+
+    // Recorridos con horas reales de esas líneas: (línea, paradas) → tiempos
+    // relativos (llegada, salida) de cada parada.
+    type Pattern = (String, Vec<String>);
+    let mut timed: HashMap<Pattern, Vec<(i64, i64)>> = HashMap::new();
+    let mut stops_of: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT st.trip_id, t.route_id, st.seq, st.stop_id, st.arr, st.dep FROM stop_times st
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             WHERE st.feed = ?1 ORDER BY st.trip_id, st.seq",
+        )?;
+        let mut rows = st.query(params![feed])?;
+        let mut cur: Option<(String, String)> = None;
+        let mut seq_stops: Vec<(i64, String)> = Vec::new();
+        let mut times: Vec<(i64, i64)> = Vec::new();
+        let mut flush = |cur: &Option<(String, String)>,
+                         seq_stops: &mut Vec<(i64, String)>,
+                         times: &mut Vec<(i64, i64)>| {
+            if let Some((trip, route)) = cur {
+                if bad_ids.contains(trip.as_str()) {
+                    stops_of.insert(trip.clone(), std::mem::take(seq_stops));
+                } else if let Some(&(_, d0)) = times.first() {
+                    let key = (
+                        route.clone(),
+                        seq_stops.iter().map(|s| s.1.clone()).collect(),
+                    );
+                    let rel = times.iter().map(|&(a, d)| (a - d0, d - d0)).collect();
+                    timed.entry(key).or_insert(rel);
+                }
+            }
+            seq_stops.clear();
+            times.clear();
+        };
+        while let Some(r) = rows.next()? {
+            let route: String = r.get(1)?;
+            if !routes.contains(route.as_str()) {
+                continue;
+            }
+            let trip: String = r.get(0)?;
+            if cur.as_ref().is_none_or(|c| c.0 != trip) {
+                flush(&cur, &mut seq_stops, &mut times);
+                cur = Some((trip, route));
+            }
+            seq_stops.push((r.get(2)?, r.get(3)?));
+            times.push((r.get(4)?, r.get(5)?));
+        }
+        flush(&cur, &mut seq_stops, &mut times);
+    }
+
+    let mut upd = conn.prepare(
+        "UPDATE stop_times SET arr = ?4, dep = ?5 WHERE feed = ?1 AND trip_id = ?2 AND seq = ?3",
+    )?;
+    let mut untimed = conn.prepare(
+        "INSERT OR REPLACE INTO untimed_trips(feed, trip_id, first_seq) VALUES (?1, ?2, ?3)",
+    )?;
+    for (trip, route, constant) in &bad {
+        let Some(stops) = stops_of.get(trip) else {
+            continue;
+        };
+        let start = start_from_trip_id(trip).unwrap_or(*constant);
+        let key = (route.clone(), stops.iter().map(|s| s.1.clone()).collect());
+        if let Some(rel) = timed.get(&key) {
+            for ((seq, _), (a, d)) in stops.iter().zip(rel) {
+                upd.execute(params![feed, trip, seq, start + a, start + d])?;
+            }
+        } else {
+            for (seq, _) in stops {
+                upd.execute(params![feed, trip, seq, start, start])?;
+            }
+            untimed.execute(params![feed, trip, stops[0].0])?;
+        }
+    }
+    Ok(())
+}
+
+/// Algunos feeds (EMT Madrid) publican cada autobús como un viaje con su hora
+/// real y además una fila de `frequencies.txt` que solo describe el intervalo
+/// de esa franja. Si se trataran como plantillas saldrían decenas de autobuses
+/// inexistentes. Se reconocen porque varios viajes del mismo recorrido comparten
+/// la misma franja y cada uno empieza dentro de ella; en ese caso se usan las
+/// horas de `stop_times` y se descartan las frecuencias del feed.
+fn drop_informative_frequencies(conn: &Connection, feed: &str) -> Result<()> {
+    let (total, informative): (i64, i64) = conn.query_row(
+        "WITH f AS (
+           SELECT f.start, f.end, t.route_id, t.service_id, COALESCE(t.headsign, '') AS hs,
+                  (SELECT MIN(s.dep) FROM stop_times s WHERE s.feed = f.feed AND s.trip_id = f.trip_id) AS d0
+           FROM frequencies f JOIN trips t ON t.feed = f.feed AND t.trip_id = f.trip_id
+           WHERE f.feed = ?1),
+         g AS (SELECT route_id, service_id, hs, start, end, COUNT(*) AS n FROM f GROUP BY 1, 2, 3, 4, 5)
+         SELECT COUNT(*), COALESCE(SUM(g.n > 1 AND f.d0 BETWEEN f.start AND f.end), 0)
+         FROM f JOIN g USING (route_id, service_id, hs, start, end)",
+        params![feed],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total > 0 && informative * 2 > total {
+        conn.execute("DELETE FROM frequencies WHERE feed = ?1", params![feed])?;
+    }
+    Ok(())
 }
 
 struct CountingReader<R> {

@@ -1,5 +1,37 @@
 # Cambios
 
+## v0.2.1 — 11/12/2026
+
+### Correcciones
+- **Estaciones sin salidas**: Carabanchel, Laguna, Carpetana, Conde de Casal,
+  Acacias y otras estaciones de Metro cuyo andén el CRTM publica sin estación
+  padre decían «Sin salidas» al abrirlas desde Líneas, Cerca o Buscar.
+- **Horarios mezclados en el Metro**: con el GTFS del CRTM caducado, la app
+  sumaba el horario de festivo al de cada día laborable (salían trenes «cada
+  10» y «cada 15» a la vez). Ahora se usa el horario habitual de cada día de la
+  semana.
+- **Líneas circulares (Metro 6 y 12)**: los dos sentidos llevaban el mismo
+  destino; ahora cada salida indica la siguiente estación («Circular →
+  Usera») y no se pierde ningún tren cuando coinciden a la misma hora.
+- **Trenes de Renfe repetidos**: algunos AVE, AVLO e Intercity aparecían dos
+  veces en estaciones intermedias (p. ej. Ourense) porque Renfe publica el
+  mismo tren dos veces.
+- **Autobuses de EMT multiplicados**: EMT publica cada autobús con su hora real
+  y además el intervalo de la franja; la app tomaba ese intervalo como plantilla
+  e inventaba autobuses (varios por minuto). Ahora se usan las horas reales.
+- **Interurbanos a la 01:00**: el CRTM publica unos 5.700 viajes de 69 líneas
+  con todas las paradas a la misma hora (casi siempre 01:00). Se reconstruyen
+  sus horas con otro viaje de la misma línea que haga las mismas paradas; si no
+  lo hay, solo se muestra la salida de cabecera (su hora real) y el resto de
+  paradas aparecen «sin hora» («—») en el detalle del viaje.
+- **AVE y larga distancia en directo sin datos**: Renfe cambia la fecha del
+  final del identificador de cada viaje cada vez que regenera su horario, así
+  que en cuanto el horario descargado tenía un día ningún tren en directo
+  enlazaba con él (salían sin origen, destino ni detalle, y no se encontraban
+  buscando una estación). Ahora se enlazan por número de tren y variante.
+- **Trenes repetidos en el mapa en directo**: un mismo tren publicado con varios
+  viajes aparece una sola vez.
+
 ## v0.2.0 — 11/12/2026
 
 ### Novedades

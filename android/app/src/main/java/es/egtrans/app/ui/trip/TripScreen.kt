@@ -158,7 +158,10 @@ private fun StopTimelineRow(s: TripStop, color: Color, first: Boolean, last: Boo
         }
         val est = s.estimatedArrival
         Column(horizontalAlignment = Alignment.End) {
-            if (est != null && est != s.scheduledArrival && !passed) {
+            if (!s.timeKnown && est == null) {
+                // La fuente no da la hora de paso por esta parada.
+                Text("—", color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha))
+            } else if (est != null && est != s.scheduledArrival && !passed) {
                 Text(hhmm(s.scheduledArrival), textDecoration = TextDecoration.LineThrough, style = MaterialTheme.typography.labelSmall)
                 Text(hhmm(est), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
             } else {
