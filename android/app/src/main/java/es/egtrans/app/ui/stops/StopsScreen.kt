@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -201,19 +200,15 @@ private suspend fun currentLocation(c: Context): Location? {
     val last = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
         .maxByOrNull { it.time }
     if (last != null && System.currentTimeMillis() - last.time < 5 * 60_000) return last
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val provider = when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in providers ->
-                LocationManager.FUSED_PROVIDER
-            LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER
-            LocationManager.GPS_PROVIDER in providers -> LocationManager.GPS_PROVIDER
-            else -> return last
-        }
-        return suspendCancellableCoroutine { cont ->
-            val signal = android.os.CancellationSignal()
-            cont.invokeOnCancellation { signal.cancel() }
-            lm.getCurrentLocation(provider, signal, c.mainExecutor) { loc -> cont.resume(loc ?: last) }
-        }
+    val provider = when {
+        LocationManager.FUSED_PROVIDER in providers -> LocationManager.FUSED_PROVIDER
+        LocationManager.NETWORK_PROVIDER in providers -> LocationManager.NETWORK_PROVIDER
+        LocationManager.GPS_PROVIDER in providers -> LocationManager.GPS_PROVIDER
+        else -> return last
     }
-    return last
+    return suspendCancellableCoroutine { cont ->
+        val signal = android.os.CancellationSignal()
+        cont.invokeOnCancellation { signal.cancel() }
+        lm.getCurrentLocation(provider, signal, c.mainExecutor) { loc -> cont.resume(loc ?: last) }
+    }
 }

@@ -17,6 +17,12 @@ interurbanos**.
 - **Paradas cercanas** y **favoritas**.
 - **Sin servidor:** la app descarga los datos abiertos oficiales y los procesa
   en el móvil, así que los horarios funcionan sin conexión.
+- **Apariencia a tu gusto:** modo claro, oscuro o como el sistema, cinco
+  estilos de panel y cinco paletas (una con tu color), siempre con contraste
+  legible.
+
+**Requisitos:** Android 14 o superior. Los móviles con Android 8 a 13 pueden
+usar la v0.2.1.
 
 ## Arquitectura
 

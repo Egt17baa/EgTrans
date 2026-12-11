@@ -1,5 +1,23 @@
 # Cambios
 
+## v0.3.0 — Sin publicar
+
+### Novedades
+- **Apariencia** (Datos y ajustes → Apariencia), con vista previa en vivo:
+  - **Modo:** oscuro, claro o como el sistema.
+  - **Estilo de los paneles:** sólido, vidrio, desenfocado, cristal o
+    transparente.
+  - **Paleta:** Noche (la de siempre), Océano, Bosque, Atardecer o una
+    personalizada a partir del color que elijas.
+  - Todas las combinaciones cumplen el contraste WCAG AA (4,5:1) en el texto y
+    en los colores de puntualidad.
+
+### Cambios
+- **Android 14 o superior.** Los móviles con Android 8 a 13 pueden seguir
+  usando la v0.2.1.
+- Las luces del fondo oscuro son algo más tenues para que el texto se lea
+  bien sobre los paneles.
+
 ## v0.2.1 — 11/12/2026
 
 ### Correcciones

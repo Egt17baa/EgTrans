@@ -30,7 +30,7 @@ El workflow **Release** (`.github/workflows/release.yml`) compila la APK en un
 job sin secretos y la firma en otro job que solo descarga la APK y usa
 `zipalign` y `apksigner`. Se lanza de dos formas:
 
-- Publicando una etiqueta `v*` (por ejemplo `v0.2.0`) desde *Releases → Draft
+- Publicando una etiqueta `v*` (por ejemplo `v0.3.0`) desde *Releases → Draft
   a new release* en la web de GitHub.
 - A mano: pestaña *Actions → Release → Run workflow* sobre la rama `main`.
 
