@@ -54,7 +54,6 @@ import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.MapPoint
 import es.egtrans.app.ui.common.RailMap
 import es.egtrans.app.ui.common.parseColor
-import es.egtrans.app.ui.theme.Aurora
 import es.egtrans.app.ui.theme.GlassCard
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LinePattern
@@ -114,7 +113,7 @@ fun LineScreen(
         }
         val index = selected.coerceIn(0, d.patterns.lastIndex)
         val pattern = d.patterns[index]
-        val lineColor = parseColor(d.line.color, Aurora.pink)
+        val lineColor = parseColor(d.line.color, MaterialTheme.colorScheme.primary)
 
         if (d.patterns.size > 1) {
             Row(
@@ -127,9 +126,9 @@ fun LineScreen(
                         onClick = { selected = i },
                         label = { Text(directionLabel(p, d.patterns), maxLines = 1) },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Aurora.glass,
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             selectedContainerColor = lineColor.copy(alpha = 0.55f),
-                            selectedLabelColor = Color.White,
+                            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     )
                 }

@@ -43,8 +43,14 @@ import es.egtrans.app.ui.settings.DataScreen
 import es.egtrans.app.ui.settings.LicensesScreen
 import es.egtrans.app.ui.stops.StopScreen
 import es.egtrans.app.ui.stops.StopsScreen
-import es.egtrans.app.ui.theme.Aurora
+import androidx.activity.SystemBarStyle
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.MaterialTheme
 import es.egtrans.app.ui.theme.AuroraBackground
+import es.egtrans.app.ui.theme.AppearanceSettings
+import es.egtrans.app.ui.theme.ThemeMode
 import es.egtrans.app.ui.theme.EgTransTheme
 import es.egtrans.app.ui.theme.GlassBox
 import es.egtrans.app.ui.theme.LocalHazeState
@@ -55,7 +61,22 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as EgTransApp
-        setContent { EgTransTheme { AppRoot(app) } }
+        setContent {
+            val settings by app.settings.appearance.collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+            val dark = when (settings.mode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
+            // Iconos de la barra de estado y de navegación legibles sobre el fondo elegido.
+            DisposableEffect(dark) {
+                val transparent = android.graphics.Color.TRANSPARENT
+                val style = if (dark) SystemBarStyle.dark(transparent) else SystemBarStyle.light(transparent, transparent)
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+            EgTransTheme(settings, dark) { AppRoot(app) }
+        }
     }
 }
 
@@ -86,7 +107,7 @@ private fun AppRoot(app: EgTransApp) {
     CompositionLocalProvider(LocalHazeState provides haze) {
     Scaffold(
         containerColor = Color.Transparent,
-        contentColor = Color.White,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         bottomBar = {
             if (tabs.any { it.route == current }) {
                 // Barra de pestañas flotante de cristal.
@@ -105,11 +126,11 @@ private fun AppRoot(app: EgTransApp) {
                             icon = { Icon(t.icon, contentDescription = null) },
                             label = { Text(t.label) },
                             colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = Color.White,
-                                selectedTextColor = Aurora.pink,
-                                indicatorColor = Aurora.pink.copy(alpha = 0.45f),
-                                unselectedIconColor = Color.White.copy(alpha = 0.7f),
-                                unselectedTextColor = Color.White.copy(alpha = 0.7f),
+                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             ),
                         )
                     }

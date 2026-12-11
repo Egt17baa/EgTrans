@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -26,31 +28,59 @@ import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
-/** Estado del desenfoque: la aurora del fondo es la fuente que se ve a través del cristal. */
+/** Estado del desenfoque: el fondo de luces es la fuente que se ve a través del cristal. */
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
-private val GlassBorder = Brush.linearGradient(listOf(Color(0x80FFFFFF), Color(0x14FFFFFF), Color(0x40FFFFFF)))
-
-private val GlassBlurStyle = HazeBlurStyle {
-    blurRadius(28.dp)
-    noiseFactor(0.06f)
-    colorEffects(listOf(HazeColorEffect.tint(Aurora.glass)))
-    // Android 8–11 no puede desenfocar lo que hay detrás: se usa un cristal tintado.
-    fallbackColorEffect(HazeColorEffect.tint(Aurora.glassFallback))
+/** Borde de luz del panel, más o menos visible según el estilo. */
+@Composable
+private fun borderBrush(t: GlassTokens): Brush {
+    val edge = if (LocalIsDark.current) Color.White else Color(LocalPalette.current.onSurface)
+    return remember(t, edge) {
+        Brush.linearGradient(
+            listOf(edge.copy(alpha = 0.5f * t.borderAlpha), edge.copy(alpha = 0.08f * t.borderAlpha), edge.copy(alpha = 0.25f * t.borderAlpha)),
+        )
+    }
 }
 
-/** Borde de luz del cristal y relleno translúcido, sin desenfoque (barato para listas largas). */
-fun Modifier.glass(shape: Shape = RoundedCornerShape(22.dp)): Modifier =
-    clip(shape).background(Aurora.glass, shape).border(1.dp, GlassBorder, shape)
+/** Reflejo del estilo «Cristal»: una luz diagonal en la mitad superior. */
+private val Highlight = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.18f),
+    0.5f to Color.White.copy(alpha = 0f),
+    start = Offset.Zero,
+    end = Offset(600f, 600f),
+)
 
-/** Fila de lista con aspecto de cristal. */
+private fun Modifier.highlight(on: Boolean): Modifier =
+    if (!on) this else drawWithContent {
+        drawContent()
+        drawRect(Highlight)
+    }
+
+/** Panel sin desenfoque (barato para listas largas): relleno y borde del estilo activo. */
+@Composable
+fun Modifier.glass(shape: Shape = RoundedCornerShape(22.dp)): Modifier {
+    val t = LocalGlassTokens.current
+    return clip(shape).background(Color(t.fill), shape).border(1.dp, borderBrush(t), shape).highlight(t.highlight)
+}
+
+/** Fila de lista con el aspecto del estilo activo. */
+@Composable
 fun Modifier.glassRow(): Modifier = padding(horizontal = 12.dp, vertical = 4.dp).glass(RoundedCornerShape(20.dp))
 
-/** Cristal esmerilado de verdad: desenfoca la aurora que hay detrás (Android 12+). */
+/** Panel que desenfoca el fondo que hay detrás si el estilo lo pide. */
+@Composable
 fun Modifier.frostedGlass(state: HazeState?, shape: Shape = RoundedCornerShape(24.dp)): Modifier {
-    val clipped = clip(shape)
-    val filled = if (state != null) clipped.hazeBlur(HazeInput.Sources(state), style = GlassBlurStyle) else clipped.background(Aurora.glassFallback)
-    return filled.border(1.dp, GlassBorder, shape)
+    val t = LocalGlassTokens.current
+    if (state == null || t.blur.value <= 0f) return glass(shape)
+    val style = remember(t) {
+        HazeBlurStyle {
+            blurRadius(t.blur)
+            noiseFactor(0.06f)
+            colorEffects(listOf(HazeColorEffect.tint(Color(t.fill))))
+            fallbackColorEffect(HazeColorEffect.tint(Color(t.fill)))
+        }
+    }
+    return clip(shape).hazeBlur(HazeInput.Sources(state), style = style).border(1.dp, borderBrush(t), shape).highlight(t.highlight)
 }
 
 @Composable
@@ -63,15 +93,19 @@ fun GlassBox(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(32
     Box(modifier.frostedGlass(LocalHazeState.current, shape), content = content)
 }
 
-/** Fondo de la app: noche violeta con manchas de luz neón. */
+/** Fondo de la app: degradado de la paleta con sus cuatro luces. */
 @Composable
 fun AuroraBackground(modifier: Modifier = Modifier) {
+    val p = LocalPalette.current
     Canvas(modifier) {
-        drawRect(Brush.verticalGradient(listOf(Aurora.nightTop, Aurora.night)))
-        glow(Aurora.violet, Offset(size.width * 0.1f, size.height * 0.12f), size.width * 0.9f, 0.75f)
-        glow(Aurora.pink, Offset(size.width * 0.95f, size.height * 0.35f), size.width * 0.8f, 0.55f)
-        glow(Aurora.cyan, Offset(size.width * 0.05f, size.height * 0.7f), size.width * 0.85f, 0.45f)
-        glow(Aurora.lime, Offset(size.width * 0.85f, size.height * 0.95f), size.width * 0.55f, 0.25f)
+        drawRect(Brush.verticalGradient(listOf(Color(p.bgTop), Color(p.bgBottom))))
+        val spots = listOf(
+            Offset(size.width * 0.1f, size.height * 0.12f) to size.width * 0.9f,
+            Offset(size.width * 0.95f, size.height * 0.35f) to size.width * 0.8f,
+            Offset(size.width * 0.05f, size.height * 0.7f) to size.width * 0.85f,
+            Offset(size.width * 0.85f, size.height * 0.95f) to size.width * 0.55f,
+        )
+        p.glows.zip(spots).forEach { (g, s) -> glow(Color(g.first), s.first, s.second, g.second) }
     }
 }
 
@@ -82,6 +116,3 @@ private fun DrawScope.glow(color: Color, center: Offset, radius: Float, alpha: F
         center = center,
     )
 }
-
-/** Degradado de marca para acentos (títulos, indicadores). */
-val AuroraAccent = Brush.horizontalGradient(listOf(Aurora.pink, Aurora.violet, Aurora.cyan))
