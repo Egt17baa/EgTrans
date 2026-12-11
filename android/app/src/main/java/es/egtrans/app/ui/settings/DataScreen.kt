@@ -158,6 +158,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 }
             }
             EmtCard(repo, settings)
+            TmbCard(repo, settings)
             NapCard(settings)
             AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }, onOpenLicenses = onOpenLicenses)
         }
@@ -206,6 +207,7 @@ private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Un
                             "≈${f.approxSizeMb} MB",
                             if (f.realtime != uniffi.egtrans_core.RealtimeKind.NONE) "tiempo real" else null,
                             if (f.requiresNapKey) "requiere clave NAP" else null,
+                            if (f.requiresTmbKey) "requiere claves de TMB" else null,
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -296,6 +298,51 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
                 }) {
                     Text("Borrar")
                 }
+            }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun TmbCard(repo: Repository, settings: SettingsStore) {
+    val scope = rememberCoroutineScope()
+    val savedAppId by settings.tmbAppId.collectAsState(initial = "")
+    val has by settings.hasTmbCredentials.collectAsState(initial = false)
+    val unreadable by settings.unreadableSecrets.collectAsState(initial = emptySet())
+    var appId by remember(savedAppId) { mutableStateOf(savedAppId) }
+    var appKey by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    GlassCard {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Metro de Barcelona (TMB)", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "TMB solo da sus horarios y su tiempo real a usuarios registrados. Crea una aplicación gratuita en " +
+                    "developer.tmb.cat y copia aquí su app_id y su app_key. La app_key se cifra con el Keystore de " +
+                    "Android y las dos solo se envían a TMB.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            OutlinedTextField(appId, { appId = it }, label = { Text("app_id") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
+            OutlinedTextField(appKey, { appKey = it }, label = { Text(if (has) "app_key (guardada)" else "app_key") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = SECRET_KEYBOARD)
+            if (Secret.TMB_APP_KEY in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    scope.launch {
+                        status = runCatching {
+                            settings.saveTmb(appId, appKey)
+                            appKey = ""
+                            repo.checkTmb()
+                        }.fold({ "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona." }, { it.userMessage() })
+                    }
+                }, enabled = appId.isNotBlank() && (appKey.isNotBlank() || has)) { Text("Guardar y comprobar") }
+                if (has) OutlinedButton(onClick = {
+                    scope.launch {
+                        status = runCatching { settings.saveTmb("", ""); appId = "" }.fold({ "Claves borradas." }, { it.userMessage() })
+                    }
+                }) { Text("Borrar") }
             }
             status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }

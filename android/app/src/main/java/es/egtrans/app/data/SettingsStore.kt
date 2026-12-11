@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import uniffi.egtrans_core.EmtCredentials
+import uniffi.egtrans_core.TmbCredentials
 
 private val Context.dataStore by preferencesDataStore(name = "ajustes")
 
@@ -36,12 +37,16 @@ enum class Secret(val field: String, internal val key: Preferences.Key<String>, 
     EMT_PASSWORD("emt_password", stringPreferencesKey("emt_password_v2"), stringPreferencesKey("emt_password_enc")),
     EMT_PASS_KEY("emt_pass_key", stringPreferencesKey("emt_pass_key_v2"), stringPreferencesKey("emt_pass_key_enc")),
     NAP_KEY("nap_key", stringPreferencesKey("nap_key_v2"), stringPreferencesKey("nap_key_enc")),
+
+    /** Sin formato antiguo: su clave heredada nunca se escribe. */
+    TMB_APP_KEY("tmb_app_key", stringPreferencesKey("tmb_app_key_v2"), stringPreferencesKey("tmb_app_key_enc")),
 }
 
 class SettingsStore(private val context: Context) {
     private object K {
         val emtEmail = stringPreferencesKey("emt_email")
         val emtClientId = stringPreferencesKey("emt_client_id")
+        val tmbAppId = stringPreferencesKey("tmb_app_id")
         val favorites = stringSetPreferencesKey("favoritos")
         val daysAhead = intPreferencesKey("dias_horarios")
         val crtmRealtime = booleanPreferencesKey("crtm_tiempo_real")
@@ -71,6 +76,8 @@ class SettingsStore(private val context: Context) {
             (!it[K.emtClientId].isNullOrBlank() && it[Secret.EMT_PASS_KEY.key] != null)
     }
     val hasNapKey: Flow<Boolean> = data.map { it[Secret.NAP_KEY.key] != null }
+    val tmbAppId: Flow<String> = data.map { it[K.tmbAppId].orEmpty() }
+    val hasTmbCredentials: Flow<Boolean> = data.map { !it[K.tmbAppId].isNullOrBlank() && it[Secret.TMB_APP_KEY.key] != null }
     val daysAhead: Flow<Int> = data.map { it[K.daysAhead] ?: 3 }
 
     /** Llegadas en tiempo real del CRTM (activado por defecto). */
@@ -118,6 +125,27 @@ class SettingsStore(private val context: Context) {
         ensureMigrated()
         val enc = key.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.NAP_KEY.field, it) }
         context.dataStore.edit { p -> if (enc == null) remove(p, Secret.NAP_KEY) else store(p, Secret.NAP_KEY, enc) }
+    }
+
+    /**
+     * Guarda las claves de TMB. Una app_key vacía conserva la guardada; un app_id vacío
+     * borra las dos. Lanza [SecretStorageException] si no se puede cifrar: entonces no
+     * se guarda nada.
+     */
+    suspend fun saveTmb(appId: String, appKey: String) {
+        ensureMigrated()
+        val enc = appKey.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.TMB_APP_KEY.field, it) }
+        context.dataStore.edit { p ->
+            setOrRemove(p, K.tmbAppId, appId.trim())
+            if (appId.isBlank()) remove(p, Secret.TMB_APP_KEY) else enc?.let { store(p, Secret.TMB_APP_KEY, it) }
+        }
+    }
+
+    /** Claves de TMB, o null si falta alguna. */
+    suspend fun tmbCredentials(): TmbCredentials? {
+        val id = data.first()[K.tmbAppId]?.takeIf { it.isNotBlank() } ?: return null
+        val key = open(Secret.TMB_APP_KEY) ?: return null
+        return TmbCredentials(appId = id, appKey = key)
     }
 
     /**

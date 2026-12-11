@@ -364,13 +364,10 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
         match by_key.get_mut(&key) {
             Some(existing) => {
                 let len = ends.map_or(0, |e| e.2);
-                if existing.long_name.is_none()
-                    || (by_number && len > longest.get(&key).copied().unwrap_or(0))
-                {
-                    if long_name.is_some() {
-                        existing.long_name = long_name;
-                        longest.insert(key.clone(), len);
-                    }
+                let longer = by_number && len > longest.get(&key).copied().unwrap_or(0);
+                if long_name.is_some() && (existing.long_name.is_none() || longer) {
+                    existing.long_name = long_name;
+                    longest.insert(key.clone(), len);
                 }
                 existing.has_schedule |= r.has_trips;
                 existing.has_itinerary |= r.has_itinerary;

@@ -15,6 +15,9 @@ publicación: los portales pueden cambiarlas.
 | **CRTM** — [Licencia de datos abiertos](https://www.crtm.es/licencia-de-uso/) | GTFS de Metro, Metro Ligero (incl. Tranvía de Parla), EMT, interurbanos y urbanos; itinerarios y estaciones de Metro (capas «Datos abiertos: Elementos de la Red de Metro») | Comercial y no comercial permitido. Al **compartir los datos** hay que usar la misma licencia; las obras derivadas que aportan valor pueden licenciarse libremente. Hay que citar al CRTM indicando si los datos son en bruto o explotados («Powered by CRTM» con enlace a crtm.es en apps). No se puede sugerir patrocinio del CRTM. Hay que mantener los metadatos y la información actualizada. Sin garantía. Ley española, tribunales de Madrid. | «Powered by CRTM (www.crtm.es) · datos explotados» |
 | **EMT Madrid** — [MobilityLabs, términos de uso](https://mobilitylabs.emtmadrid.es/sip/terms-of-use) | Llegadas en tiempo real (API) | Datos estáticos libres. Los **datos dinámicos** requieren un **identificador personal** que el usuario debe mantener confidencial; EMT puede bloquearlo si hay abuso. Atribución «Powered by EMT de Madrid». Las marcas y logotipos son de EMT (la app no los usa). Al terminar la relación hay que borrar los datos cedidos. | «Powered by EMT de Madrid» |
 | **NAP (MITRAMS)** — [Licencia de datos](https://nap.transportes.gob.es/licencia-datos) | GTFS de OUIGO (opcional, con clave del usuario) | Igual que el CRTM («Powered by MITRAMS», datos en bruto o explotados). Si el conjunto tiene una licencia propia del operador, **se aplica la más restrictiva**. | «Powered by MITRAMS (www.transportes.gob.es) · datos explotados» |
+| **FGV (Metrovalencia)** — [GTFS público](https://www.metrovalencia.es/google_transit_feed/google_transit.zip) | Horarios GTFS de metro y tranvía de Valencia | FGV lo publica en su web, sin clave y sin una licencia escrita junto al fichero. El mismo conjunto figura en el NAP del Ministerio, cuya [licencia de datos](https://nap.transportes.gob.es/licencia-datos) permite la reutilización citando la fuente. **Pendiente de confirmar con FGV.** | «Origen de los datos: Ferrocarrils de la Generalitat Valenciana (FGV)» |
+| **Ajuntament de València** — [datos abiertos, «FGV estacions / estaciones»](https://opendata.vlci.valencia.es/dataset/fgv-estacions-estaciones) | Próximas salidas de cada estación de Metrovalencia (página `geoportal.valencia.es/…/salidas-metro.html`) | **CC BY 4.0**: reutilización comercial y no comercial citando la fuente. | «Próximas salidas: Ajuntament de València (CC BY 4.0)» |
+| **TMB** — [herramientas para desarrolladores](https://tmb.cat/es/tmb-app-y-otras-apps/herramientas-para-desarrolladores) (portal developer.tmb.cat) | GTFS de metro (se importa solo el metro) y próximos trenes (iTransit) | Exigen registro: cada usuario usa **su propio app_id y app_key**. Las condiciones del portal solo se ven con sesión iniciada y no se han podido revisar; el aviso legal general de tmb.cat restringe la reutilización de sus contenidos. **Pendiente de confirmar con TMB antes de publicar en tiendas.** | «Origen de los datos: Transports Metropolitans de Barcelona (TMB)» |
 | **OpenFreeMap / OpenStreetMap** — [términos](https://openfreemap.org/tos/) | Teselas del mapa base | Uso comercial permitido, sin límites de visualización. Atribución obligatoria: «© OpenMapTiles» y «Data from OpenStreetMap» (MapLibre la muestra con el botón ⓘ). Peticiones servidas a través de Cloudflare. Ley húngara. | Botón de atribución de MapLibre + «Acerca de» |
 
 ## Decisiones de diseño que se derivan
@@ -48,6 +51,22 @@ en orden por sentido, sin horarios. La pantalla de la línea lo indica y remite
 al tiempo real del CRTM de cada estación, que para la línea 3 solo da trenes
 hacia Moncloa. Si el CRTM corrige el GTFS, se usan sus horarios y esta consulta
 deja de hacerse. No se usa la API privada de la app de Metro de Madrid.
+
+## Metro de Valencia y Metro de Barcelona
+
+- **Valencia:** los horarios vienen del GTFS de FGV (una ruta por variante: la
+  app las agrupa por número de línea y separa metro y tranvía). Las próximas
+  salidas son la página de cada estación que el Ajuntament publica en datos
+  abiertos; se lee al abrir la estación y cada 30 s mientras está en pantalla,
+  enviando solo el código de la estación. Si la página cambia de formato, se
+  muestra «sin previsión» y siguen los horarios.
+- **Barcelona:** el GTFS de TMB trae metro y autobuses; solo se importan las
+  líneas de metro (`route_type` 1) y sus estaciones. Los códigos de estación del
+  tiempo real no coinciden con los del GTFS: al actualizar se descarga la lista
+  de estaciones de metro de TMB con sus coordenadas y se usan las que están a
+  menos de 150 m de cada parada. TMB pide las claves en la URL: la app solo las
+  envía a `api.tmb.cat`, nunca las muestra en los mensajes de error y las guarda
+  cifradas en el móvil.
 
 ## Fuentes no incluidas y por qué
 

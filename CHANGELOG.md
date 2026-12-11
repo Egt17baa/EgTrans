@@ -1,6 +1,18 @@
 # Cambios
 
-## v0.4.2 — Sin publicar
+## v0.5.0 — Sin publicar
+
+### Novedades
+- **Metro de Valencia (Metrovalencia):** líneas 1, 2, 3, 5, 7 y 9 de metro y
+  4, 6, 8 y 10 de tranvía, con sus estaciones en orden, mapa, transbordos y
+  horarios de FGV. Cada estación muestra las próximas salidas que publica el
+  Ajuntament de València en datos abiertos. Sin clave.
+- **Metro de Barcelona (TMB):** líneas, estaciones, horarios y próximos trenes
+  en tiempo real. TMB solo da sus datos a usuarios registrados: crea una
+  aplicación gratuita en developer.tmb.cat y pon su app_id y app_key en
+  Datos → «Metro de Barcelona (TMB)». La app_key se guarda cifrada.
+
+## v0.4.2 — 11/12/2026
 
 ### Arreglos
 - **Línea 3 de Metro:** ya muestra sus 19 estaciones en orden, de El Casar a
@@ -12,8 +24,8 @@
   Moncloa). La línea 3 aparece además como transbordo en las demás líneas y en
   la búsqueda por estación («El Casar» → 3 y 12).
 - **Tiempo real en los intercambiadores** (Sol, Moncloa…): al abrirlos desde
-  una línea no salía ninguna previsión del CRTM. Ahora se piden con el código
-  de uno de sus andenes y salen todas sus líneas.
+  una línea no salía ninguna previsión del CRTM. Ahora se consultan todos sus
+  andenes y salen todas sus líneas.
 
 ## v0.4.1 — 11/12/2026
 

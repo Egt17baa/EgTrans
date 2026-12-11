@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 11/12/2026 · Versión 4
+Fecha: 11/12/2026 · Versión 5
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -11,12 +11,14 @@ que corresponda.
 
 | Dato | Para qué | Dónde se guarda | A quién se envía |
 |---|---|---|---|
-| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM o NAP |
+| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV o TMB |
 | Ubicación (opcional, solo si pulsas «Paradas cercanas») | Buscar paradas a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
 | Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
 | Correo y contraseña de EMT MobilityLabs, o X-ClientId/passKey (opcional) | Ver las llegadas de autobuses EMT | En tu móvil, cifrados con una clave del Android Keystore | Solo a la EMT (`openapi.emtmadrid.es`) para iniciar sesión |
 | Código de la parada que estás viendo (tiempo real del CRTM, activado de serie) | Ver las próximas llegadas de Metro, Metro Ligero, autobuses interurbanos, urbanos y EMT | No se guarda (solo una caché de 30 s en memoria) | Solo al CRTM (`www.crtm.es`). Se puede desactivar en Datos y ajustes → «Tiempo real del CRTM» |
 | Clave del NAP (opcional) | Descargar horarios de OUIGO | En tu móvil, cifrada | Solo a `nap.transportes.gob.es` |
+| app_id y app_key de TMB (opcional) | Horarios y tiempo real del Metro de Barcelona | En tu móvil; la app_key, cifrada | Solo a TMB (`api.tmb.cat`), dentro de la dirección de cada petición, como exige TMB |
+| Código de la estación de Metrovalencia que estás viendo | Ver sus próximas salidas | No se guarda (caché de 30 s en memoria) | Solo al Ajuntament de València (`geoportal.valencia.es`) |
 
 Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
 reciben tu dirección IP y los datos técnicos de la conexión, como cualquier
@@ -33,6 +35,13 @@ visita web:
   la parada que tienes abierta, al abrirla y cada 30 segundos mientras está en
   pantalla. Recibe el código de esa parada. Se puede desactivar.
 - EMT Madrid (`openapi.emtmadrid.es`): llegadas, solo si configuras tu cuenta.
+- FGV (`www.metrovalencia.es`): horarios de Metrovalencia, si los descargas.
+- Ajuntament de València (`geoportal.valencia.es`): próximas salidas de la
+  estación de Metrovalencia que tienes abierta, al abrirla y cada 30 segundos
+  mientras está en pantalla. Recibe el código de esa estación.
+- TMB (`api.tmb.cat`): solo si configuras tus claves; horarios y lista de
+  estaciones al actualizar el Metro de Barcelona y próximos trenes de la
+  estación que tienes abierta. Recibe tus claves y el código de la estación.
 - Ministerio de Transportes, NAP (`nap.transportes.gob.es`): solo si
   configuras una clave.
 - OpenFreeMap (`tiles.openfreemap.org`, servido por Cloudflare): imágenes del mapa.
