@@ -1,6 +1,6 @@
 # Planificador de trayectos y descarga automática — diseño
 
-Estado: pendiente de aprobación del usuario.
+Estado: aprobado por el usuario (11/12/2026).
 
 Fecha: 11/12/2026 · Versión objetivo: 0.6.0
 
