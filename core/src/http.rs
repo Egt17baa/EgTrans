@@ -202,6 +202,23 @@ impl Http {
         Ok(serde_json::from_str(&body)?)
     }
 
+    /// GET de un JSON pequeño con tiempo de espera total y tamaño máximo, para
+    /// servicios que pueden colgarse (el resto usa los límites del agente).
+    pub fn get_json_bounded(
+        &self,
+        url: &str,
+        timeout: Duration,
+        max_bytes: u64,
+    ) -> Result<serde_json::Value> {
+        let body = self
+            .call(url, Method::Get, &[], Some(timeout))?
+            .body_mut()
+            .with_config()
+            .limit(max_bytes)
+            .read_to_string()?;
+        Ok(serde_json::from_str(&body)?)
+    }
+
     pub fn post_json(
         &self,
         url: &str,

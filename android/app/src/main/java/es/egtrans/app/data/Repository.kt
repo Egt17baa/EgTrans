@@ -37,16 +37,20 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
         recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
-        core.syncFeed(
-            feedId,
-            settings.napKey(),
-            days,
-            object : SyncListener {
-                override fun onProgress(stage: String, done: ULong, total: ULong) {
-                    onProgress(stage, if (total > 0u) (done.toDouble() / total.toDouble()).toFloat() else null)
-                }
-            },
-        )
+        try {
+            core.syncFeed(
+                feedId,
+                settings.napKey(),
+                days,
+                object : SyncListener {
+                    override fun onProgress(stage: String, done: ULong, total: ULong) {
+                        onProgress(stage, if (total > 0u) (done.toDouble() / total.toDouble()).toFloat() else null)
+                    }
+                },
+            )
+        } finally {
+            recentNearby.clear() // por si se buscaron cercanas durante la descarga
+        }
     }
 
     suspend fun deleteFeed(feedId: String) = withContext(io) {
@@ -82,7 +86,7 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun crtmArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
         withContext(io) { core.crtmArrivals(feedId, stopId, force) }
 
-    fun realtimeKind(feedId: String): RealtimeKind = core.realtimeKind(feedId)
+    suspend fun realtimeKind(feedId: String): RealtimeKind = withContext(io) { core.realtimeKind(feedId) }
 
     suspend fun checkEmt() = withContext(io) { core.emtCheckCredentials(settings.emtCredentials()) }
 

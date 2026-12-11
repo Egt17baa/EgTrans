@@ -1,9 +1,5 @@
 package es.egtrans.app.ui.stops
 
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.platform.LocalUriHandler
-import uniffi.egtrans_core.RealtimeKind
-import uniffi.egtrans_core.CrtmArrival
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +21,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -36,10 +33,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import es.egtrans.app.data.FavoriteStop
 import es.egtrans.app.data.Repository
 import es.egtrans.app.data.SettingsStore
@@ -50,13 +52,18 @@ import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.hhmm
 import es.egtrans.app.ui.common.minutesUntil
 import es.egtrans.app.ui.common.nowEpoch
+import es.egtrans.app.ui.theme.GlassCard
+import es.egtrans.app.ui.theme.glassRow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import uniffi.egtrans_core.BusArrival
+import uniffi.egtrans_core.CrtmArrival
 import uniffi.egtrans_core.Departure
+import uniffi.egtrans_core.RealtimeKind
 import uniffi.egtrans_core.StopInfo
-import es.egtrans.app.ui.theme.glassRow
-import es.egtrans.app.ui.theme.GlassCard
 
 private const val REFRESH_MS = 30_000L
 
@@ -80,42 +87,72 @@ fun StopScreen(
     var now by remember { mutableStateOf(nowEpoch()) }
     val favorites by settings.favorites.collectAsState(initial = emptyList())
     val isEmt = feedId == "emt-madrid"
-    val hasEmtCreds by settings.hasEmtCredentials.collectAsState(initial = false)
-    val crtmOn by settings.crtmRealtime.collectAsState(initial = true)
+    // null hasta leerlos: así no se consulta nada que el usuario haya desactivado.
+    val emtCredsOrNull: Boolean? by settings.hasEmtCredentials.collectAsState(initial = null)
+    val crtmOnOrNull: Boolean? by settings.crtmRealtime.collectAsState(initial = null)
+    var kind by remember { mutableStateOf<RealtimeKind?>(null) }
+    LaunchedEffect(feedId) {
+        kind = runCatching { repo.realtimeKind(feedId) }.getOrDefault(RealtimeKind.NONE)
+    }
+    val ready = emtCredsOrNull != null && crtmOnOrNull != null && kind != null
+    val hasEmtCreds = emtCredsOrNull == true
     // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM.
-    val useCrtm = crtmOn && (repo.realtimeKind(feedId) == RealtimeKind.CRTM || (isEmt && !hasEmtCreds))
+    val useCrtm = crtmOnOrNull == true && (kind == RealtimeKind.CRTM || (isEmt && emtCredsOrNull == false))
     var crtm by remember { mutableStateOf<List<CrtmArrival>?>(null) }
+    var crtmOkAt by remember { mutableStateOf<Long?>(null) }
     var crtmError by remember { mutableStateOf<String?>(null) }
+    var crtmUnsupported by remember { mutableStateOf(false) }
+    val loadLock = remember { Mutex() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var lineColors by remember { mutableStateOf<List<LineColors>>(emptyList()) }
 
+    // Una sola carga a la vez: deslizar para actualizar durante otra carga no lanza más peticiones.
     suspend fun load(force: Boolean = false) {
-        loading = true
-        if (stop == null) stop = runCatching { repo.stop(feedId, stopId) }.getOrNull()
-        runCatching { repo.departures(feedId, stopId) }
-            .onSuccess { departures = it; error = null }
-            .onFailure { error = it.userMessage() }
-        if (isEmt && hasEmtCreds) {
-            runCatching { repo.emtArrivals(stop?.code ?: stopId) }
-                .onSuccess { emt = it; emtError = null }
-                .onFailure { emtError = it.userMessage() }
-        }
-        if (useCrtm) {
-            if (lineColors.isEmpty()) {
-                lineColors = runCatching { repo.lines(feedId) }.getOrDefault(emptyList())
-                    .map { LineColors(it.lineId, it.shortName, it.color, it.textColor) }
+        if (!loadLock.tryLock()) return
+        try {
+            loading = true
+            if (stop == null) stop = runCatching { repo.stop(feedId, stopId) }.getOrNull()
+            coroutineScope {
+                // El tiempo real va aparte: si tarda, el horario no lo espera.
+                if (useCrtm && !crtmUnsupported) launch {
+                    if (lineColors.isEmpty()) {
+                        lineColors = runCatching { repo.lines(feedId) }.getOrDefault(emptyList())
+                            .map { LineColors(it.lineId, it.shortName, it.color, it.textColor) }
+                    }
+                    runCatching { repo.crtmArrivals(feedId, stop?.code?.takeIf { isEmt } ?: stopId, force) }
+                        .onSuccess { crtm = it; crtmOkAt = nowEpoch(); crtmError = null }
+                        .onFailure {
+                            if (it is CancellationException) throw it
+                            when (crtmFailure(it)) {
+                                CrtmFailure.UNSUPPORTED -> crtmUnsupported = true
+                                CrtmFailure.NETWORK -> crtmError = "No se ha podido consultar el tiempo real del CRTM."
+                            }
+                        }
+                }
+                if (isEmt && hasEmtCreds) launch {
+                    runCatching { repo.emtArrivals(stop?.code ?: stopId) }
+                        .onSuccess { emt = it; emtError = null }
+                        .onFailure { if (it is CancellationException) throw it; emtError = it.userMessage() }
+                }
+                runCatching { repo.departures(feedId, stopId) }
+                    .onSuccess { departures = it; error = null }
+                    .onFailure { if (it is CancellationException) throw it; error = it.userMessage() }
             }
-            runCatching { repo.crtmArrivals(feedId, stop?.code?.takeIf { isEmt } ?: stopId, force) }
-                .onSuccess { crtm = it; crtmError = null }
-                .onFailure { crtmError = "No se ha podido consultar el tiempo real del CRTM." }
+            now = nowEpoch()
+        } finally {
+            loading = false
+            loadLock.unlock()
         }
-        now = nowEpoch()
-        loading = false
     }
 
-    LaunchedEffect(feedId, stopId, hasEmtCreds, useCrtm) {
-        while (true) {
-            load()
-            delay(REFRESH_MS)
+    // Solo mientras la pantalla está visible: en segundo plano no se consulta nada.
+    LaunchedEffect(feedId, stopId, hasEmtCreds, useCrtm, ready) {
+        if (!ready) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                load()
+                delay(REFRESH_MS)
+            }
         }
     }
 
@@ -137,7 +174,7 @@ fun StopScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 when {
                     isEmt && hasEmtCreds -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
-                    useCrtm -> item { CrtmSection(crtm, crtmError, lineColors, now) }
+                    useCrtm && !crtmUnsupported -> item { CrtmSection(crtm, crtmOkAt, crtmError, lineColors, now) }
                     isEmt -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
                 }
                 error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
@@ -202,25 +239,32 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
 
 /** Llegadas en tiempo real del CRTM, con su atribución obligatoria. */
 @Composable
-private fun CrtmSection(arrivals: List<CrtmArrival>?, error: String?, lines: List<LineColors>, now: Long) {
+private fun CrtmSection(arrivals: List<CrtmArrival>?, okAt: Long?, error: String?, lines: List<LineColors>, now: Long) {
     val uriHandler = LocalUriHandler.current
     GlassCard(Modifier.padding(12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("En tiempo real", style = MaterialTheme.typography.titleSmall)
+            Text("En tiempo real (CRTM)", style = MaterialTheme.typography.titleSmall)
             Text(
                 "Previsión del CRTM · Powered by CRTM",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
                 textDecoration = TextDecoration.Underline,
                 modifier = Modifier
-                    .clickable(onClickLabel = "Abrir crtm.es", role = Role.Button) { uriHandler.openUri("https://www.crtm.es") }
+                    .clickable(onClickLabel = "Abrir crtm.es", role = Role.Button) {
+                        // Sin navegador instalado openUri lanza una excepción: no debe cerrar la app.
+                        runCatching { uriHandler.openUri("https://www.crtm.es") }
+                    }
+                    .minimumInteractiveComponentSize()
                     .padding(vertical = 4.dp),
             )
-            val list = arrivals?.let { upcoming(it, now) { a -> a.time } }
+            // Si la última consulta falló, la previsión anterior solo se enseña si es reciente y con aviso.
+            val notice = if (error != null) okAt?.let { staleNotice(it, now) } else null
+            val list = arrivals?.takeIf { error == null || notice != null }?.let { upcoming(it, now) { a -> a.time } }
+            if (notice != null) Text(notice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             when {
                 error != null && list.isNullOrEmpty() -> Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 list == null -> Text("Cargando…", style = MaterialTheme.typography.bodySmall)
-                list.isEmpty() -> Text("El CRTM no prevé llegadas ahora mismo.", style = MaterialTheme.typography.bodySmall)
+                list.isEmpty() -> Text("Sin previsión del CRTM para esta parada ahora mismo.", style = MaterialTheme.typography.bodySmall)
                 else -> list.forEach { a ->
                     val c = colorsFor(a.routeId, a.line, lines)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

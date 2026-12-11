@@ -48,7 +48,8 @@ publicación: los portales pueden cambiarlas.
   documentada de tiempos de paso. La app usa el servicio público y sin clave
   que alimenta los widgets de crtm.es
   (`www.crtm.es/widgets/api/GetStopsTimes.php`): solo envía el código de la
-  parada, una vez al abrirla o al actualizar (como mucho cada 10 s), y muestra
+  parada, al abrirla y cada 30 s mientras está en pantalla (nunca en segundo
+  plano; al deslizar para actualizar, como mucho cada 10 s), y muestra
   «Previsión del CRTM · Powered by CRTM» con enlace a crtm.es. Al no estar
   documentado puede cambiar o dejar de funcionar; se puede desactivar en Datos
   y ajustes. Si falla, siguen los horarios y frecuencias publicados.

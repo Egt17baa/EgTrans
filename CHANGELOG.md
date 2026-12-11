@@ -8,15 +8,19 @@
   horarios en los datos oficiales), **Metro Ligero**, **autobuses
   interurbanos y urbanos** y de la **EMT** si no tienes cuenta de
   MobilityLabs. Con el color de cada línea, los minutos que faltan y la hora.
-  - Se consulta al abrir la parada y al deslizar hacia abajo; como mucho una
-    vez cada 10 segundos por parada y con 30 segundos de caché.
+  - Se consulta al abrir la parada y cada 30 segundos mientras la tienes en
+    pantalla, nunca en segundo plano. Al deslizar hacia abajo se actualiza,
+    como mucho una vez cada 10 segundos. Si el CRTM no responde, el horario
+    se sigue viendo y la previsión anterior solo se muestra unos minutos y
+    con aviso.
   - Se puede desactivar en Datos y ajustes → «Tiempo real del CRTM».
   - Es un servicio del CRTM sin documentar: puede cambiar o dejar de
     funcionar. Powered by CRTM.
 
 ### Arreglos
 - **Paradas cercanas:** ya no se pierden al cambiar a Líneas, En directo o
-  Datos, ni al abrir una parada y volver. Se conservan 10 minutos.
+  Datos, ni al abrir una parada y volver. Se conservan 10 minutos, y las
+  favoritas se siguen viendo encima.
 
 ## v0.3.0 — 11/12/2026
 

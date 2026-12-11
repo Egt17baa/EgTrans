@@ -3,6 +3,7 @@
 //! Usa el servicio de los widgets de crtm.es (`GetStopsTimes.php`), sin clave. No está
 //! documentado como datos abiertos: puede cambiar, así que todo fallo se trata como
 //! «sin datos» y nunca rompe el resto de la app. Licencia de uso: «Powered by CRTM».
+use std::collections::HashMap;
 
 use serde_json::Value;
 
@@ -99,6 +100,81 @@ pub fn needs_fetch(last: Option<i64>, now: i64, force: bool) -> bool {
         return true; // el reloj ha ido hacia atrás
     }
     age >= if force { MIN_GAP_SECS } else { CACHE_SECS }
+}
+
+/// Lo que debe hacer el motor con una consulta al CRTM.
+#[derive(Debug, PartialEq)]
+pub enum CacheStep {
+    /// Preguntar al CRTM; el turno queda reservado hasta `finish`.
+    Fetch,
+    /// Respuesta reciente (o vacía si hay otra petición en curso).
+    Ready(Vec<CrtmArrival>),
+    /// La última petición falló hace poco: no se vuelve a preguntar todavía.
+    Failed,
+}
+
+struct CacheEntry {
+    attempt: i64,
+    arrivals: Option<Vec<CrtmArrival>>,
+    failed: bool,
+}
+
+/// Caché por código de parada. Reserva el turno antes de preguntar, para que
+/// dos llamadas seguidas no lancen dos peticiones, y tras un fallo no sirve la
+/// respuesta anterior como si fuera actual.
+#[derive(Default)]
+pub struct CrtmCache {
+    entries: HashMap<String, CacheEntry>,
+}
+
+const MAX_ENTRIES: usize = 200;
+
+impl CrtmCache {
+    pub fn begin(&mut self, code: &str, now: i64, force: bool) -> CacheStep {
+        if let Some(e) = self.entries.get_mut(code) {
+            if !needs_fetch(Some(e.attempt), now, force) {
+                if e.failed {
+                    return CacheStep::Failed;
+                }
+                let list = e.arrivals.as_deref().unwrap_or_default();
+                return CacheStep::Ready(
+                    list.iter()
+                        .filter(|a| a.time >= now - 60)
+                        .cloned()
+                        .collect(),
+                );
+            }
+            e.attempt = now;
+            e.failed = false;
+            return CacheStep::Fetch;
+        }
+        if self.entries.len() >= MAX_ENTRIES {
+            self.entries
+                .retain(|_, e| (0..CACHE_SECS).contains(&(now - e.attempt)));
+        }
+        self.entries.insert(
+            code.to_owned(),
+            CacheEntry {
+                attempt: now,
+                arrivals: None,
+                failed: false,
+            },
+        );
+        CacheStep::Fetch
+    }
+
+    /// Anota el resultado de la petición reservada con `begin` (`None` si falló).
+    pub fn finish(&mut self, code: &str, result: Option<Vec<CrtmArrival>>) {
+        if let Some(e) = self.entries.get_mut(code) {
+            e.failed = result.is_none();
+            e.arrivals = result;
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
 }
 
 #[cfg(test)]
@@ -198,5 +274,62 @@ mod tests {
         assert!(needs_fetch(Some(NOW - 10), NOW, true));
         // Un reloj que va hacia atrás no bloquea las consultas para siempre.
         assert!(needs_fetch(Some(NOW + 3600), NOW, false));
+    }
+
+    fn arrival(time: i64) -> CrtmArrival {
+        CrtmArrival {
+            route_id: "4__3___".into(),
+            line: "3".into(),
+            destination: "Moncloa".into(),
+            time,
+        }
+    }
+
+    #[test]
+    fn cache_reserves_the_turn_while_a_request_is_in_flight() {
+        let mut c = CrtmCache::default();
+        assert_eq!(c.begin("4_271", 100, true), CacheStep::Fetch);
+        // Otra llamada (p. ej. deslizar para actualizar) antes de que termine la primera.
+        assert_eq!(c.begin("4_271", 101, true), CacheStep::Ready(vec![]));
+        c.finish("4_271", Some(vec![arrival(400)]));
+        assert_eq!(
+            c.begin("4_271", 105, true),
+            CacheStep::Ready(vec![arrival(400)])
+        );
+        assert_eq!(c.begin("4_271", 111, true), CacheStep::Fetch);
+    }
+
+    #[test]
+    fn cache_never_serves_old_data_after_a_failure() {
+        let mut c = CrtmCache::default();
+        assert_eq!(c.begin("4_271", 100, false), CacheStep::Fetch);
+        c.finish("4_271", Some(vec![arrival(400)]));
+        assert_eq!(c.begin("4_271", 140, false), CacheStep::Fetch);
+        c.finish("4_271", None);
+        // Dentro del plazo se recuerda el fallo, no la respuesta de antes.
+        assert_eq!(c.begin("4_271", 145, false), CacheStep::Failed);
+        assert_eq!(c.begin("4_271", 171, false), CacheStep::Fetch);
+    }
+
+    #[test]
+    fn cache_drops_arrivals_already_gone() {
+        let mut c = CrtmCache::default();
+        c.begin("4_271", 100, false);
+        c.finish("4_271", Some(vec![arrival(30), arrival(300)]));
+        assert_eq!(
+            c.begin("4_271", 125, false),
+            CacheStep::Ready(vec![arrival(300)])
+        );
+    }
+
+    #[test]
+    fn cache_prunes_old_entries() {
+        let mut c = CrtmCache::default();
+        for i in 0..250 {
+            c.begin(&format!("8_{i}"), 0, false);
+            c.finish(&format!("8_{i}"), Some(vec![]));
+        }
+        c.begin("4_271", 1000, false);
+        assert!(c.len() <= 201, "{}", c.len());
     }
 }

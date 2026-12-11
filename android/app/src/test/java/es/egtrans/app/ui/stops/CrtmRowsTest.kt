@@ -30,3 +30,29 @@ class CrtmRowsTest {
         assertEquals(listOf(980L, 1_000L, 1_060L, 1_120L, 1_180L, 1_240L, 1_300L, 1_360L), kept)
     }
 }
+
+class CrtmStateTest {
+    @Test fun avisoDeDatosRecientesSinConexion() {
+        org.junit.Assert.assertEquals("Sin conexión con el CRTM · datos de hace menos de 1 min", staleNotice(okAt = 1000, now = 1030))
+        org.junit.Assert.assertEquals("Sin conexión con el CRTM · datos de hace 2 min", staleNotice(okAt = 1000, now = 1150))
+    }
+
+    @Test fun pasadosTresMinutosNoSeEnsenan() =
+        org.junit.Assert.assertNull(staleNotice(okAt = 1000, now = 1181))
+
+    @Test fun paradaSinCodigoDelCrtmNoEsUnFalloDeRed() {
+        org.junit.Assert.assertEquals(CrtmFailure.UNSUPPORTED, crtmFailure(uniffi.egtrans_core.CoreException.Data("esta parada no tiene tiempo real del CRTM")))
+        org.junit.Assert.assertEquals(CrtmFailure.NETWORK, crtmFailure(uniffi.egtrans_core.CoreException.Network("no responde")))
+    }
+}
+
+class FavoritesVisibilityTest {
+    @Test fun lasFavoritasSeVenTambienConLasCercanas() =
+        org.junit.Assert.assertTrue(showFavorites(query = "", results = 5, favorites = 2))
+
+    @Test fun alBuscarSeOcultan() =
+        org.junit.Assert.assertFalse(showFavorites(query = "sol", results = 0, favorites = 2))
+
+    @Test fun sinFavoritasNada() =
+        org.junit.Assert.assertFalse(showFavorites(query = "", results = 0, favorites = 0))
+}

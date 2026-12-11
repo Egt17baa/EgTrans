@@ -66,7 +66,7 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     // Al volver a la pestaña se recuperan las últimas paradas cercanas (10 min) sin pedir otra vez la ubicación.
-    val recent = remember { repo.recentNearby.get() }
+    val recent = remember { if (query.isBlank()) repo.recentNearby.get() else null }
     var results by remember { mutableStateOf(recent ?: emptyList()) }
     var title by remember { mutableStateOf(if (recent != null) NEARBY else null) }
     var loading by remember { mutableStateOf(false) }
@@ -155,7 +155,7 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
         }
 
         LazyColumn(Modifier.fillMaxSize()) {
-            if (results.isEmpty() && query.isBlank() && favorites.isNotEmpty()) {
+            if (showFavorites(query, results.size, favorites.size)) {
                 item { SectionTitle("Favoritas") }
                 items(favorites, key = { "fav:${it.feedId}:${it.stopId}" }) { f ->
                     ListItem(
@@ -202,6 +202,9 @@ private fun StopRow(s: StopInfo, onClick: () -> Unit) {
 }
 
 private const val NEARBY = "Cerca de ti"
+
+/** Las favoritas se ven siempre que no se esté buscando, también encima de las paradas cercanas. */
+internal fun showFavorites(query: String, results: Int, favorites: Int): Boolean = query.isBlank() && favorites > 0
 
 private fun hasLocationPermission(c: Context) =
     ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||

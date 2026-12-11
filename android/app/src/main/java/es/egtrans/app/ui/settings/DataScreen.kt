@@ -149,7 +149,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                         Text("Tiempo real del CRTM", style = MaterialTheme.typography.titleSmall)
                         Text(
                             "Próximas llegadas de Metro, Metro Ligero, autobuses interurbanos y urbanos, y de la EMT si no " +
-                                "tienes cuenta de MobilityLabs. Se consulta al abrir cada parada. Es un servicio del CRTM sin " +
+                                "tienes cuenta de MobilityLabs. Se consulta al abrir una parada y cada 30 segundos mientras la tienes en pantalla, enviando al CRTM solo el código de la parada. Es un servicio del CRTM sin " +
                                 "documentar: puede cambiar o dejar de funcionar.",
                             style = MaterialTheme.typography.bodySmall,
                         )
