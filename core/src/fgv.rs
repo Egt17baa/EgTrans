@@ -114,7 +114,26 @@ fn departure_time(t: &str, now: i64) -> Option<i64> {
     if t < now - 6 * 3600 {
         return at(crate::timeutil::add_days(today, 1));
     }
+    // Lista de las 00:01 con un tren de las 23:59: es de ayer (y ya salió).
+    if t > now + 18 * 3600 {
+        return at(crate::timeutil::add_days(today, -1));
+    }
     Some(t)
+}
+
+/// `&#233;` o `&#xE9;` al principio de `s`: el carácter y la longitud de la entidad.
+/// Se ignoran los caracteres de control y los códigos fuera de rango.
+fn numeric_entity(s: &str) -> Option<(char, usize)> {
+    let body = s.strip_prefix("&#")?;
+    let end = body.find(';')?;
+    let digits = &body[..end];
+    let code = match digits.strip_prefix(['x', 'X']) {
+        Some(hex) if (1..=6).contains(&hex.len()) => u32::from_str_radix(hex, 16).ok()?,
+        None if (1..=7).contains(&digits.len()) => digits.parse().ok()?,
+        _ => return None,
+    };
+    let c = char::from_u32(code).filter(|c| !c.is_control())?;
+    Some((c, 2 + end + 1))
 }
 
 /// Entidades HTML más comunes en nombres de estaciones.
@@ -161,6 +180,9 @@ fn decode_entities(s: &str) -> String {
         if let Some((k, v)) = NAMED.iter().find(|(k, _)| rest.starts_with(k)) {
             out.push_str(v);
             rest = &rest[k.len()..];
+        } else if let Some((c, len)) = numeric_entity(rest) {
+            out.push(c);
+            rest = &rest[len..];
         } else {
             out.push('&');
             rest = &rest[1..];
@@ -245,6 +267,23 @@ mod tests {
         let page = "<span>9 - Riba-roja - Alboraia</span>, <span>Destino</span> <b>Alboraia &amp; Peris Arag&oacute;</b> - <span>20:20:00</span>";
         let got = parse_salidas(page, at(20261211, 20, 5));
         assert_eq!(got[0].destination, "Alboraia & Peris Aragó");
+    }
+
+    #[test]
+    fn a_late_train_read_after_midnight_is_from_yesterday() {
+        let page = "<span>1 - Bétera - Torrent</span>, <span>Destino</span> <b>Torrent</b> - <span>23:59:30</span>";
+        let got = parse_salidas(page, at(20261212, 0, 0));
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].time, at(20261211, 23, 59) + 30);
+        // Ya salió hace rato: no aparece como si fuera dentro de 24 h.
+        assert!(parse_salidas(page, at(20261212, 0, 5)).is_empty());
+    }
+
+    #[test]
+    fn decodes_numeric_entities() {
+        let page = "<span>1 - A - B</span>, <span>Destino</span> <b>B&#233;tera &#x26; Ll&#xED;ria &#0; &#9999999999;</b> - <span>20:20:00</span>";
+        let got = parse_salidas(page, at(20261211, 20, 5));
+        assert_eq!(got[0].destination, "Bétera & Llíria &#0; &#9999999999;");
     }
 
     #[test]

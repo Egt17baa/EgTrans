@@ -65,8 +65,14 @@ fun liveSourceFor(kind: RealtimeKind, crtmOn: Boolean, emtCreds: Boolean, tmbCre
     RealtimeKind.NONE, RealtimeKind.RENFE_CERCANIAS, RealtimeKind.RENFE_LARGA_DISTANCIA -> null
 }
 
-enum class CrtmFailure { UNSUPPORTED, NETWORK }
+enum class CrtmFailure { UNSUPPORTED, NETWORK, AUTH }
 
-/** Una parada sin código del CRTM no es un fallo de red: simplemente no tiene esa previsión. */
-fun crtmFailure(e: Throwable): CrtmFailure =
-    if (e is uniffi.egtrans_core.CoreException.Data) CrtmFailure.UNSUPPORTED else CrtmFailure.NETWORK
+/**
+ * Una parada sin código de tiempo real no es un fallo de red: simplemente no tiene esa
+ * previsión. Unas claves rechazadas (TMB) tampoco: el usuario tiene que revisarlas.
+ */
+fun crtmFailure(e: Throwable): CrtmFailure = when (e) {
+    is uniffi.egtrans_core.CoreException.Data -> CrtmFailure.UNSUPPORTED
+    is uniffi.egtrans_core.CoreException.Auth -> CrtmFailure.AUTH
+    else -> CrtmFailure.NETWORK
+}

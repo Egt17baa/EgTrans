@@ -64,6 +64,9 @@ import uniffi.egtrans_core.coreVersion
 import es.egtrans.app.ui.theme.GlassCard
 import es.egtrans.app.ui.theme.AppearanceSettings
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -313,6 +316,7 @@ private fun TmbCard(repo: Repository, settings: SettingsStore) {
     var appId by remember(savedAppId) { mutableStateOf(savedAppId) }
     var appKey by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
     GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Metro de Barcelona (TMB)", style = MaterialTheme.typography.titleSmall)
@@ -330,21 +334,30 @@ private fun TmbCard(repo: Repository, settings: SettingsStore) {
             if (Secret.TMB_APP_KEY in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
+                    checking = true
                     scope.launch {
-                        status = runCatching {
-                            settings.saveTmb(appId, appKey)
-                            appKey = ""
-                            repo.checkTmb()
-                        }.fold({ "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona." }, { it.userMessage() })
+                        try {
+                            status = runCatching {
+                                settings.saveTmb(appId, appKey)
+                                appKey = ""
+                                repo.checkTmb()
+                            }.fold({ "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona." }, { it.userMessage() })
+                        } finally {
+                            checking = false
+                        }
                     }
-                }, enabled = appId.isNotBlank() && (appKey.isNotBlank() || has)) { Text("Guardar y comprobar") }
+                }, enabled = !checking && appId.isNotBlank() && (appKey.isNotBlank() || has)) {
+                    Text(if (checking) "Comprobando…" else "Guardar y comprobar")
+                }
                 if (has) OutlinedButton(onClick = {
                     scope.launch {
                         status = runCatching { settings.saveTmb("", ""); appId = "" }.fold({ "Claves borradas." }, { it.userMessage() })
                     }
                 }) { Text("Borrar") }
             }
-            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            status?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
         }
     }
 }

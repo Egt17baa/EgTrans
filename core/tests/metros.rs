@@ -79,7 +79,7 @@ fn catalog_has_valencia_and_barcelona_metros() {
     assert_eq!(b.mode, TransportMode::Metro);
     assert_eq!(b.realtime, RealtimeKind::Tmb);
     assert!(b.requires_tmb_key && !b.requires_nap_key);
-    assert_eq!(b.route_types, &[1]);
+    assert!(b.route_types.contains(&1) && !b.route_types.contains(&3));
     // La URL real lleva las claves: el catálogo solo da la base.
     assert_eq!(b.url, "https://api.tmb.cat/v1/static/datasets/gtfs.zip");
     assert!(b.info().requires_tmb_key);
@@ -122,6 +122,40 @@ fn only_metro_lines_and_their_stops_are_imported_from_tmb() {
     let ls = lines::lines(&conn, "tmb-metro").unwrap();
     assert_eq!(ls.len(), 1);
     assert_eq!(ls[0].short_name, "L1");
+}
+
+#[test]
+fn a_filter_that_keeps_no_line_fails_instead_of_installing_an_empty_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.sqlite")).unwrap();
+    let quiet = |_: &str, _: u64, _: u64| {};
+    let res = import::import_zip_filtered(
+        &mut conn,
+        "tmb-metro",
+        Cursor::new(tmb()),
+        Date::new(2026, 12, 11).unwrap(),
+        3,
+        &quiet,
+        &[7],
+        &|_| Ok(()),
+    );
+    assert!(
+        matches!(res, Err(egtrans_core::CoreError::Data { .. })),
+        "{res:?}"
+    );
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM stops", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn tmb_accepts_extended_metro_route_types() {
+    let def = catalog::find("tmb-metro").unwrap();
+    for t in [1, 400, 401, 402] {
+        assert!(def.route_types.contains(&t), "{t}");
+    }
+    assert!(!def.route_types.contains(&3));
 }
 
 #[test]

@@ -130,6 +130,8 @@ fun StopScreen(
                             when (crtmFailure(it)) {
                                 CrtmFailure.UNSUPPORTED -> crtmUnsupported = true
                                 CrtmFailure.NETWORK -> crtmError = live?.failure ?: it.userMessage()
+                                // Claves rechazadas: el mensaje del núcleo dice qué hacer.
+                                CrtmFailure.AUTH -> crtmError = it.userMessage()
                             }
                         }
                 }

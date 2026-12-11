@@ -1,5 +1,6 @@
 package es.egtrans.app.ui.stops
 
+import es.egtrans.app.data.usesTmbKeys
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -47,5 +48,17 @@ class LiveSourceTest {
             "Sin conexión con TMB · datos de hace 2 min",
             staleNotice(okAt = 1000, now = 1150, operator = LiveSource.TMB.operator),
         )
+    }
+
+    @Test fun clavesRechazadasNoSeConfundenConFallosDeRed() {
+        assertEquals(CrtmFailure.AUTH, crtmFailure(uniffi.egtrans_core.CoreException.Auth("TMB ha rechazado tu app_id")))
+        assertEquals(CrtmFailure.NETWORK, crtmFailure(uniffi.egtrans_core.CoreException.Network("sin red")))
+    }
+
+    @Test fun lasClavesDeTmbSoloSeUsanEnSuRed() {
+        assertEquals(true, usesTmbKeys("tmb-metro"))
+        for (f in listOf("crtm-metro", "fgv-metrovalencia", "emt-madrid", "renfe-cercanias")) {
+            assertEquals(f, false, usesTmbKeys(f))
+        }
     }
 }

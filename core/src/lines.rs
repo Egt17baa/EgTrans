@@ -303,7 +303,6 @@ pub fn lines_through_stops(
         .collect())
 }
 
-/// Líneas de una red, ordenadas por sección y número.
 /// Votos de las variantes de una línea agrupada por número.
 #[derive(Default)]
 struct Votes {
@@ -318,6 +317,7 @@ fn winner<K: Ord>(votes: HashMap<K, u32>) -> Option<(K, u32)> {
         .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
 }
 
+/// Líneas de una red, ordenadas por sección y número.
 pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
     // Renfe publica muchas rutas sin servicio en los días descargados: se omiten. En el resto
     // se muestran todas, avisando si la fuente no trae horarios (p. ej. una línea cerrada por obras).

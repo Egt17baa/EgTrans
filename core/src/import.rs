@@ -387,6 +387,12 @@ pub fn import_zip_filtered<R: Read + Seek>(
             stats.routes += 1;
         }
     }
+    // Un filtro que no deja ninguna línea no puede instalar una red vacía como si fuera buena.
+    if !route_types.is_empty() && kept_routes.is_empty() {
+        return Err(CoreError::data(
+            "el fichero no trae ninguna línea del tipo esperado",
+        ));
+    }
 
     progress.report("viajes", 0, 1);
     let mut kept: HashSet<String> = HashSet::new();

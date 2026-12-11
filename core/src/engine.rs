@@ -612,6 +612,7 @@ impl EgTrans {
                             self.http
                                 .get_json_bounded(url.as_str(), CRTM_TIMEOUT, CRTM_MAX_BYTES)
                                 .map(|v| tmb::parse_arrivals(&v, t))
+                                .map_err(tmb::live_error)
                         })
                     });
                     match res {

@@ -42,7 +42,7 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
             core.syncFeed(
                 feedId,
                 settings.napKey(),
-                settings.tmbCredentials(),
+                if (usesTmbKeys(feedId)) settings.tmbCredentials() else null,
                 days,
                 object : SyncListener {
                     override fun onProgress(stage: String, done: ULong, total: ULong) {
@@ -89,7 +89,7 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     /** Tiempo real de una parada según su red: CRTM, Metrovalencia o TMB (con las claves del usuario). */
     suspend fun liveArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
-        withContext(io) { core.liveArrivals(feedId, stopId, force, settings.tmbCredentials()) }
+        withContext(io) { core.liveArrivals(feedId, stopId, force, if (usesTmbKeys(feedId)) settings.tmbCredentials() else null) }
 
     /** Comprueba las claves de TMB guardadas. */
     suspend fun checkTmb() = withContext(io) {
@@ -119,6 +119,9 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
 }.getOrDefault(emptyList())
 
 /** Mensaje legible para el usuario. */
+/** Si la red usa las claves de TMB del usuario. */
+fun usesTmbKeys(feedId: String): Boolean = feedId == "tmb-metro"
+
 fun Throwable.userMessage(): String = when (this) {
     is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"
     is CoreException.Auth -> msg

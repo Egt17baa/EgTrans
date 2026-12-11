@@ -219,7 +219,8 @@ pub const FEEDS: &[FeedDef] = &[
         approx_size_mb: 40,
         requires_nap_key: false,
         requires_tmb_key: true,
-        route_types: &[1],
+        // 1 es el tipo básico de metro; 400-402, los tipos ampliados que usan algunos GTFS.
+        route_types: &[1, 400, 401, 402],
         attribution: "Origen de los datos: Transports Metropolitans de Barcelona (TMB)",
         license: "Condiciones del portal de desarrolladores de TMB (developer.tmb.cat)",
     },

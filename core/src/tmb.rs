@@ -115,6 +115,21 @@ pub fn arrivals_url(code: &str, c: &TmbCredentials) -> Result<Zeroizing<String>>
     )
 }
 
+/// Error del tiempo real de TMB tal como se muestra en la parada. Las claves rechazadas
+/// se dicen claramente; una respuesta que no se entiende (página de mantenimiento) es un
+/// fallo pasajero, no una parada sin tiempo real: así la app vuelve a intentarlo.
+pub fn live_error(e: CoreError) -> CoreError {
+    match e {
+        CoreError::Auth { .. } => CoreError::Auth {
+            msg: "TMB ha rechazado tu app_id o tu app_key. Revísalas en Ajustes → Datos.".into(),
+        },
+        CoreError::Data { .. } => CoreError::Network {
+            msg: "TMB ha dado una respuesta que no se entiende".into(),
+        },
+        other => other,
+    }
+}
+
 /// Quita las claves de un mensaje de error.
 pub fn redact(e: CoreError, c: &TmbCredentials) -> CoreError {
     let clean = |msg: String| {
@@ -314,6 +329,26 @@ mod tests {
             app_id: "ab12cd34".into(),
             app_key: "0123456789abcdef0123456789abcdef".into(),
         }
+    }
+
+    #[test]
+    fn live_errors_say_what_the_user_can_do() {
+        // TMB rechaza las claves: se dice claramente, sin el código HTTP.
+        let e = live_error(CoreError::Auth {
+            msg: "http status: 401".into(),
+        });
+        match e {
+            CoreError::Auth { msg } => {
+                assert!(msg.contains("rechazado"), "{msg}");
+                assert!(!msg.contains("401"), "{msg}");
+            }
+            other => panic!("{other:?}"),
+        }
+        // Una respuesta que no es JSON (mantenimiento) es un fallo pasajero, no «sin tiempo real».
+        let e = live_error(CoreError::data("expected value at line 1 column 1"));
+        assert!(matches!(e, CoreError::Network { .. }), "{e:?}");
+        let e = live_error(CoreError::Network { msg: "x".into() });
+        assert!(matches!(e, CoreError::Network { .. }));
     }
 
     #[test]
