@@ -9,6 +9,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod catalog;
+pub mod crtm;
 pub mod db;
 pub mod emt;
 mod engine;
@@ -23,6 +24,7 @@ pub mod text;
 pub mod timeutil;
 
 pub use catalog::{FeedInfo, RealtimeKind, TransportMode};
+pub use crtm::CrtmArrival;
 pub use emt::{BusArrival, EmtCredentials};
 pub use engine::{EgTrans, SyncListener};
 pub use error::CoreError;
