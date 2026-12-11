@@ -44,6 +44,52 @@ pub fn stop_code(feed_id: &str, stop_id: &str) -> Option<String> {
     }
 }
 
+/// Máximo de andenes que se consultan para un intercambiador.
+pub const MAX_PLATFORMS: usize = 6;
+
+/// Códigos del CRTM que hay que consultar para una parada del feed. Los
+/// intercambiadores (`est_90_…`) no tienen tiempo real con su propio código y
+/// cada andén puede dar solo sus líneas: se devuelven los de todos sus andenes.
+pub fn station_codes(
+    conn: &rusqlite::Connection,
+    feed_id: &str,
+    stop_id: &str,
+) -> crate::error::Result<Vec<String>> {
+    let Some(code) = stop_code(feed_id, stop_id) else {
+        return Ok(vec![]);
+    };
+    if !code.starts_with("90_") {
+        return Ok(vec![code]);
+    }
+    let mut st = conn.prepare_cached(
+        "SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2 AND location_type = 0
+         ORDER BY stop_id",
+    )?;
+    let children: Vec<String> = st
+        .query_map(rusqlite::params![feed_id, stop_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut codes: Vec<String> = children
+        .iter()
+        .filter_map(|c| stop_code(feed_id, c))
+        .filter(|c| !c.starts_with("90_"))
+        .collect();
+    codes.dedup();
+    codes.truncate(MAX_PLATFORMS);
+    Ok(codes)
+}
+
+/// Une las llegadas de varios andenes: sin repetidas y por hora.
+pub fn merge_arrivals(lists: Vec<Vec<CrtmArrival>>) -> Vec<CrtmArrival> {
+    let mut all: Vec<CrtmArrival> = lists.into_iter().flatten().collect();
+    all.sort_by(|a, b| {
+        (a.time, &a.route_id, &a.destination).cmp(&(b.time, &b.route_id, &b.destination))
+    });
+    all.dedup_by(|a, b| {
+        a.time == b.time && a.route_id == b.route_id && a.destination == b.destination
+    });
+    all
+}
+
 /// Lee la respuesta de `GetStopsTimes.php`. Nunca falla: lo que no se entiende se ignora.
 pub fn parse_stop_times(v: &Value, now: i64) -> Vec<CrtmArrival> {
     let list = match v.pointer("/stopTimes/times/Time") {
@@ -181,6 +227,22 @@ impl CrtmCache {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn merges_platforms_without_duplicates_in_time_order() {
+        let a = |line: &str, dest: &str, time: i64| CrtmArrival {
+            route_id: format!("4__{line}___"),
+            line: line.into(),
+            destination: dest.into(),
+            time,
+        };
+        let merged = merge_arrivals(vec![
+            vec![a("3", "MONCLOA", 300), a("1", "VALDECARROS", 100)],
+            vec![a("1", "VALDECARROS", 100), a("2", "LAS ROSAS", 200)],
+        ]);
+        let got: Vec<(&str, i64)> = merged.iter().map(|x| (x.line.as_str(), x.time)).collect();
+        assert_eq!(got, [("1", 100), ("2", 200), ("3", 300)]);
+    }
 
     #[test]
     fn stop_codes_for_each_network() {

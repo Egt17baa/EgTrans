@@ -190,12 +190,12 @@ private fun LineRow(l: LineInfo, via: String?, onClick: () -> Unit) {
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { LineBadge(l.shortName, l.color, l.textColor) },
         headlineContent = { Text(l.longName ?: l.shortName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = if (l.hasSchedule && via == null) null else {
-            {
-                Column {
-                    via?.let { Text("Pasa por $it", style = MaterialTheme.typography.labelMedium) }
-                    if (!l.hasSchedule) {
-                        Text("Sin viajes en los datos oficiales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+        supportingContent = lineListNote(l.hasSchedule, l.hasItinerary).let { note ->
+            if (note == null && via == null) null else {
+                {
+                    Column {
+                        via?.let { Text("Pasa por $it", style = MaterialTheme.typography.labelMedium) }
+                        note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
                     }
                 }
             }

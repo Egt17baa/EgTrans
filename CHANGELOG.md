@@ -1,6 +1,21 @@
 # Cambios
 
-## v0.4.1 — Sin publicar
+## v0.4.2 — Sin publicar
+
+### Arreglos
+- **Línea 3 de Metro:** ya muestra sus 19 estaciones en orden, de El Casar a
+  Moncloa y al revés, con el mapa y los transbordos. Los horarios oficiales
+  del CRTM no traen ningún viaje de la línea 3 desde su ampliación a El Casar,
+  así que el recorrido se toma de los itinerarios que el CRTM publica en datos
+  abiertos al actualizar Metro. No hay horarios oficiales: cada estación
+  muestra el tiempo real del CRTM (que para la línea 3 solo da trenes hacia
+  Moncloa). La línea 3 aparece además como transbordo en las demás líneas y en
+  la búsqueda por estación («El Casar» → 3 y 12).
+- **Tiempo real en los intercambiadores** (Sol, Moncloa…): al abrirlos desde
+  una línea no salía ninguna previsión del CRTM. Ahora se piden con el código
+  de uno de sus andenes y salen todas sus líneas.
+
+## v0.4.1 — 11/12/2026
 
 ### Arreglos
 - **Buscador de Líneas:** ahora también busca por estación. Por ejemplo,
