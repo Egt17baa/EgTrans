@@ -248,6 +248,20 @@ pub fn import_zip<R: Read + Seek>(
     days_ahead: u32,
     progress: &dyn Progress,
 ) -> Result<ImportStats> {
+    import_zip_then(conn, feed, reader, today, days_ahead, progress, &|_| Ok(()))
+}
+
+/// Como [`import_zip`], y `before_commit` se ejecuta dentro de la misma
+/// transacción justo antes de confirmarla (datos que dependen del feed nuevo).
+pub fn import_zip_then<R: Read + Seek>(
+    conn: &mut Connection,
+    feed: &str,
+    reader: R,
+    today: Date,
+    days_ahead: u32,
+    progress: &dyn Progress,
+    before_commit: &dyn Fn(&Connection) -> Result<()>,
+) -> Result<ImportStats> {
     let mut zip = zip::ZipArchive::new(reader)?;
     let start = add_days(today, -1);
     let end = add_days(today, i64::from(days_ahead.max(1)));
@@ -449,6 +463,7 @@ pub fn import_zip<R: Read + Seek>(
     )?;
     progress.report("guardando", 0, 1);
     crate::db::build_stop_routes(&tx, feed)?;
+    before_commit(&tx)?;
     tx.commit()?;
     Ok(stats)
 }

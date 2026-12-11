@@ -42,6 +42,7 @@ fn metro() -> Vec<u8> {
              z,Sol,40.4168,-3.7035,0,\n\
              est_90_58,PUERTA DEL SOL,40.4169,-3.7036,1,\n\
              par_4_48,SOL,40.4168,-3.7035,0,est_90_58\n\
+             par_4_12,SOL,40.4168,-3.7034,0,est_90_58\n\
              par_4_43,LEGAZPI,40.3912,-3.6951,0,\n\
              est_4_43,LEGAZPI,40.3912,-3.6951,1,\n",
         ),
@@ -459,19 +460,68 @@ fn refresh_skips_the_download_when_every_line_has_trips() {
 }
 
 #[test]
-fn interchange_station_uses_a_platform_code_for_crtm_realtime() {
+fn interchange_station_asks_crtm_for_every_platform() {
     let (_d, conn) = setup();
-    // El CRTM no acepta los códigos de intercambiador (90_…): se usa el de un andén.
+    let codes = |id: &str| egtrans_core::crtm::station_codes(&conn, "crtm-metro", id).unwrap();
+    // El CRTM no acepta los códigos de intercambiador (90_…) y cada andén puede dar
+    // solo sus propias líneas (Avenida de América): se piden todos.
+    assert_eq!(codes("est_90_58"), ["4_12", "4_48"]);
+    assert_eq!(codes("est_4_43"), ["4_43"]);
+    assert!(codes("E1").is_empty());
+}
+
+#[test]
+fn reimport_keeps_the_itinerary_inside_its_own_transaction() {
+    let (_d, mut conn) = setup();
+    let (rows, stations) = l3_itinerary();
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+    let saved = itineraries::load(&conn, "crtm-metro").unwrap();
+    let quiet = |_: &str, _: u64, _: u64| {};
+    let today = Date::new(2026, 12, 10).unwrap();
+    egtrans_core::import::import_zip_then(
+        &mut conn,
+        "crtm-metro",
+        Cursor::new(metro()),
+        today,
+        3,
+        &quiet,
+        &|tx| itineraries::store_in(tx, "crtm-metro", &saved.0, &saved.1),
+    )
+    .unwrap();
+    // Sin ventana en la que la línea se quede sin recorrido: llega con la importación.
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    assert_eq!(d.patterns[0].stops[0].name, "El Casar");
+    assert_eq!(d.patterns[0].stops[0].lat, Some(40.3185));
+}
+
+#[test]
+fn storing_nothing_keeps_the_saved_itinerary() {
+    let (_d, conn) = setup();
+    let (rows, stations) = l3_itinerary();
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+    itineraries::store(&conn, "crtm-metro", &[], &[]).unwrap();
     assert_eq!(
-        egtrans_core::crtm::station_code(&conn, "crtm-metro", "est_90_58").unwrap(),
-        Some("4_48".to_string())
+        lines::line_details(&conn, "crtm-metro", "L3")
+            .unwrap()
+            .patterns
+            .len(),
+        2,
+        "guardar nada no borra el recorrido de otra línea"
     );
-    assert_eq!(
-        egtrans_core::crtm::station_code(&conn, "crtm-metro", "est_4_43").unwrap(),
-        Some("4_43".to_string())
-    );
-    assert_eq!(
-        egtrans_core::crtm::station_code(&conn, "crtm-metro", "E1").unwrap(),
-        None
-    );
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    assert_eq!(d.patterns.len(), 2, "sin duplicados al guardar dos veces");
+    assert_eq!(d.patterns[0].stops.len(), 3);
+}
+
+#[test]
+fn refresh_skips_lines_that_already_have_an_itinerary() {
+    let (_d, conn) = setup();
+    let (rows, stations) = l3_itinerary();
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+    let never = |_: &str| -> egtrans_core::error::Result<serde_json::Value> {
+        panic!("ya tiene recorrido: no debe descargar")
+    };
+    let out = itineraries::refresh(&conn, "crtm-metro", Default::default(), &never).unwrap();
+    assert_eq!(out, itineraries::Refresh::NotNeeded);
 }

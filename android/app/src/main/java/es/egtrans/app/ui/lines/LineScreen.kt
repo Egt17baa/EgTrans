@@ -184,7 +184,7 @@ fun LineScreen(
                 )
             }
         }
-        if (!d.line.hasSchedule) {
+        if (d.line.hasItinerary) {
             Text(
                 itineraryNotice(feed?.operator),
                 style = MaterialTheme.typography.bodySmall,

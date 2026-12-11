@@ -27,8 +27,8 @@ visita web:
   por Esri): horarios.
 - Consorcio Regional de Transportes de Madrid (`services5.arcgis.com`, alojado
   por Esri): al actualizar Metro, el recorrido de las líneas que los horarios
-  oficiales publican sin viajes (hoy, la línea 3). Recibe solo el identificador
-  de esas líneas y estaciones.
+  oficiales publican sin viajes en los días descargados (hoy, la línea 3).
+  Recibe solo el identificador de esas líneas y de las estaciones que faltan.
 - Consorcio Regional de Transportes de Madrid (`www.crtm.es`): tiempo real de
   la parada que tienes abierta, al abrirla y cada 30 segundos mientras está en
   pantalla. Recibe el código de esa parada. Se puede desactivar.

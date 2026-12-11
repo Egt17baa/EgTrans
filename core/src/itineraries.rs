@@ -95,7 +95,11 @@ fn text(a: &Value, key: &str) -> Option<String> {
 /// Entero que el CRTM puede dar como número o como texto ("2").
 fn number(a: &Value, key: &str) -> Option<i64> {
     match a.get(key)? {
-        Value::Number(n) => n.as_i64(),
+        Value::Number(n) => n.as_i64().or_else(|| {
+            n.as_f64()
+                .filter(|f| f.fract() == 0.0 && f.abs() < 1e6)
+                .map(|f| f as i64)
+        }),
         Value::String(s) if s.len() <= 4 => s.trim().parse().ok(),
         _ => None,
     }
@@ -104,6 +108,10 @@ fn number(a: &Value, key: &str) -> Option<i64> {
 /// Lee la tabla de paradas por itinerario. Nunca falla: las filas que no se
 /// entienden, de otras líneas o dadas de baja (`FECHAFIN`) se ignoran.
 pub fn parse_itineraries(v: &Value, wanted: &HashSet<String>) -> Vec<ItineraryStop> {
+    // Respuesta cortada por el límite del servidor: un recorrido a medias no sirve.
+    if v.get("exceededTransferLimit").and_then(Value::as_bool) == Some(true) {
+        return vec![];
+    }
     let mut out: Vec<ItineraryStop> = features(v)
         .filter_map(|f| {
             let a = f.get("attributes")?;
@@ -207,8 +215,32 @@ pub fn store(
     stations: &[StationInfo],
 ) -> Result<()> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("DELETE FROM line_itineraries WHERE feed = ?1", [feed])?;
-    let empty: HashSet<String> = routes_without_trips(&tx, feed)?.into_iter().collect();
+    store_in(&tx, feed, rows, stations)?;
+    tx.commit()?;
+    Ok(())
+}
+
+/// Como [`store`], pero dentro de la transacción del llamante (p. ej. la de la
+/// importación, para que la línea nunca se quede sin recorrido). Solo sustituye
+/// el recorrido de las líneas que vienen en `rows`.
+pub fn store_in(
+    tx: &Connection,
+    feed: &str,
+    rows: &[ItineraryStop],
+    stations: &[StationInfo],
+) -> Result<()> {
+    let without_trips: HashSet<String> = routes_without_trips(tx, feed)?.into_iter().collect();
+    let empty: HashSet<String> = rows
+        .iter()
+        .map(|r| r.route_id.clone())
+        .filter(|r| without_trips.contains(r))
+        .collect();
+    for route in &empty {
+        tx.execute(
+            "DELETE FROM line_itineraries WHERE feed = ?1 AND route_id = ?2",
+            params![feed, route],
+        )?;
+    }
     let info: HashMap<&str, &StationInfo> =
         stations.iter().map(|s| (s.station.as_str(), s)).collect();
     {
@@ -224,7 +256,7 @@ pub fn store(
             "INSERT OR IGNORE INTO stop_routes(feed, stop_id, route_id) VALUES (?1, ?2, ?3)",
         )?;
         for r in rows.iter().filter(|r| empty.contains(&r.route_id)) {
-            let stop_id = match existing_stop(&tx, feed, &r.station)? {
+            let stop_id = match existing_stop(tx, feed, &r.station)? {
                 Some(id) => id,
                 None => {
                     let id = format!("par_{}", r.station);
@@ -275,8 +307,29 @@ pub fn store(
             }
         }
     }
-    tx.commit()?;
     Ok(())
+}
+
+/// Une lo descargado con lo guardado: las líneas que no vienen en la descarga
+/// conservan su recorrido anterior.
+pub fn merge(
+    downloaded: (Vec<ItineraryStop>, Vec<StationInfo>),
+    previous: (Vec<ItineraryStop>, Vec<StationInfo>),
+) -> (Vec<ItineraryStop>, Vec<StationInfo>) {
+    let (mut rows, mut stations) = downloaded;
+    let fresh: HashSet<String> = rows.iter().map(|r| r.route_id.clone()).collect();
+    rows.extend(
+        previous
+            .0
+            .into_iter()
+            .filter(|r| !fresh.contains(&r.route_id)),
+    );
+    for s in previous.1 {
+        if !stations.iter().any(|x| x.station == s.station) {
+            stations.push(s);
+        }
+    }
+    (rows, stations)
 }
 
 /// Itinerarios guardados, para volver a guardarlos si una actualización no
@@ -344,25 +397,21 @@ pub fn refresh(
     previous: (Vec<ItineraryStop>, Vec<StationInfo>),
     fetch: &Fetch<'_>,
 ) -> Result<Refresh> {
-    let empty = routes_without_trips(conn, feed)?;
+    // Las que ya tienen recorrido (guardado con la importación) no se vuelven a pedir.
+    let with_route = routes_with_itinerary(conn, feed)?;
+    let empty: Vec<String> = routes_without_trips(conn, feed)?
+        .into_iter()
+        .filter(|r| !with_route.contains(r))
+        .collect();
     if empty.is_empty() {
         return Ok(Refresh::NotNeeded);
     }
-    let wanted: HashSet<String> = empty.iter().cloned().collect();
-    let downloaded = itineraries_url(&empty)
-        .ok_or_else(|| crate::error::CoreError::data("identificador de línea no válido"))
-        .and_then(|url| fetch(&url))
-        .map(|v| parse_itineraries(&v, &wanted));
-    match downloaded {
-        Ok(rows) if !rows.is_empty() => {
-            let missing = missing_stations(conn, feed, &rows)?;
-            // Sin coordenadas la estación se crea igual (solo falta en el mapa).
-            let stations = stations_url(&missing)
-                .and_then(|url| fetch(&url).ok())
-                .map(|v| parse_stations(&v))
-                .unwrap_or_default();
+    match download(conn, feed, &empty, fetch) {
+        Ok(got) if !got.0.is_empty() => {
+            let n = got.0.len();
+            let (rows, stations) = merge(got, previous);
             store(conn, feed, &rows, &stations)?;
-            Ok(Refresh::Downloaded(rows.len()))
+            Ok(Refresh::Downloaded(n))
         }
         _ => {
             let (rows, stations) = previous;
@@ -370,6 +419,38 @@ pub fn refresh(
             Ok(Refresh::Restored)
         }
     }
+}
+
+fn routes_with_itinerary(conn: &Connection, feed: &str) -> Result<HashSet<String>> {
+    let mut st = conn.prepare("SELECT DISTINCT route_id FROM line_itineraries WHERE feed = ?1")?;
+    let ids = st
+        .query_map([feed], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
+}
+
+/// Descarga el recorrido de las líneas dadas y las estaciones que faltan en el
+/// feed. `conn` solo se lee (para saber qué estaciones faltan).
+pub fn download(
+    conn: &Connection,
+    feed: &str,
+    route_ids: &[String],
+    fetch: &Fetch<'_>,
+) -> Result<(Vec<ItineraryStop>, Vec<StationInfo>)> {
+    let wanted: HashSet<String> = route_ids.iter().cloned().collect();
+    let url = itineraries_url(route_ids)
+        .ok_or_else(|| crate::error::CoreError::data("identificador de línea no válido"))?;
+    let rows = parse_itineraries(&fetch(&url)?, &wanted);
+    if rows.is_empty() {
+        return Ok((rows, vec![]));
+    }
+    let missing = missing_stations(conn, feed, &rows)?;
+    // Sin coordenadas la estación se crea igual (solo falta en el mapa).
+    let stations = stations_url(&missing)
+        .and_then(|url| fetch(&url).ok())
+        .map(|v| parse_stations(&v))
+        .unwrap_or_default();
+    Ok((rows, stations))
 }
 
 /// Recorridos (paradas en orden) de las rutas dadas, por sentido e itinerario.
@@ -462,6 +543,52 @@ mod tests {
         assert_eq!(rows[0].direction, 1);
         assert_eq!(rows[0].itinerary, "4__3_____1_IT_1");
         assert!(parse_itineraries(&json!({"error": {}}), &wanted).is_empty());
+    }
+
+    #[test]
+    fn merge_keeps_previous_lines_missing_from_the_download() {
+        let st = |route: &str, seq: i64, station: &str| ItineraryStop {
+            route_id: route.into(),
+            itinerary: format!("{route}_1"),
+            direction: 1,
+            seq,
+            station: station.into(),
+            name: station.into(),
+        };
+        let casar = StationInfo {
+            station: "4_349".into(),
+            name: "El Casar".into(),
+            lat: 40.3,
+            lon: -3.7,
+        };
+        let downloaded = (vec![st("A", 1, "4_1"), st("A", 2, "4_2")], vec![]);
+        let previous = (
+            vec![st("A", 1, "4_9"), st("B", 1, "4_349"), st("B", 2, "4_3")],
+            vec![casar.clone()],
+        );
+        let (rows, stations) = merge(downloaded, previous);
+        let got: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.route_id.as_str(), r.station.as_str()))
+            .collect();
+        // La línea A se toma de la descarga; la B, que no vino, de lo guardado.
+        assert_eq!(
+            got,
+            [("A", "4_1"), ("A", "4_2"), ("B", "4_349"), ("B", "4_3")]
+        );
+        assert_eq!(stations, [casar]);
+    }
+
+    #[test]
+    fn rejects_truncated_answers_and_accepts_decimal_numbers() {
+        let wanted: HashSet<String> = ["4__3___".to_string()].into();
+        let mut r = row("4__3___", "4__3_____1_IT_1", 1, 1, "4_349", "EL CASAR");
+        r["attributes"]["NUMEROORDEN"] = json!(1.0);
+        let ok = json!({"features": [r.clone()]});
+        assert_eq!(parse_itineraries(&ok, &wanted).len(), 1);
+        // Respuesta cortada por el límite del servidor: incompleta, no se usa.
+        let cut = json!({"exceededTransferLimit": true, "features": [r]});
+        assert!(parse_itineraries(&cut, &wanted).is_empty());
     }
 
     #[test]

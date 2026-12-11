@@ -60,9 +60,14 @@ quiere que la L3 funcione «de todas las maneras posibles».
     de `M4_Estaciones`. Se añaden sus filas a `stop_routes`.
   - El nombre largo de la línea se toma del itinerario (p. ej. «El Casar -
     Moncloa»).
-- Motor: tras importar `crtm-metro`, descarga los itinerarios de las líneas sin
-  viajes (tiempo máximo 20 s, 1 MiB). Si falla, vuelve a guardar los que había
-  antes de la importación.
+- Motor: antes de importar `crtm-metro`, descarga los itinerarios de las líneas
+  que hoy no tienen viajes en los días descargados (tiempo máximo 20 s, 1 MiB) y
+  los guarda dentro de la transacción de la importación; las líneas que no
+  vengan conservan su recorrido anterior. Tras importar, solo se descargan las
+  que aún no tengan recorrido (primera descarga). La importación desde fichero
+  conserva lo guardado.
+- Tiempo real en intercambiadores (`est_90_*`): se consultan todos sus andenes
+  (máximo 6) y se unen las llegadas.
 - `line_details`: sin viajes, construye los recorridos con el itinerario
   (`trips = 0`).
 - `LineInfo.has_itinerary`: la línea no tiene horarios, pero sí recorrido.
