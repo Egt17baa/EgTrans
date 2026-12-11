@@ -47,12 +47,51 @@ pub fn train_number(feed: &str, trip_id: &str, short_name: Option<&str>) -> Opti
     None
 }
 
+/// La parada pedida y sus andenes. Si es una estación, también los andenes que
+/// el feed dejó sin `parent_station` pero tienen su mismo nombre y están a
+/// pocos metros (en el GTFS del CRTM pasa en Carabanchel, Laguna, Acacias...).
 fn stop_and_children(conn: &Connection, feed: &str, stop_id: &str) -> Result<Vec<String>> {
     let mut st =
         conn.prepare_cached("SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2")?;
     let mut ids: Vec<String> = st
         .query_map(params![feed, stop_id], |r| r.get(0))?
         .collect::<Result<_, _>>()?;
+    let station = conn
+        .prepare_cached(
+            "SELECT norm, lat, lon FROM stops WHERE feed = ?1 AND stop_id = ?2 AND location_type = 1",
+        )?
+        .query_row(params![feed, stop_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<f64>>(1)?, r.get::<_, Option<f64>>(2)?))
+        })
+        .optional()?;
+    if let Some((norm, Some(lat), Some(lon))) = station {
+        let (dlat, dlon) = crate::lines::bbox(lat, crate::lines::SAME_STATION_RADIUS_M);
+        let mut orphans = conn.prepare_cached(
+            "SELECT stop_id, lat, lon FROM stops
+             WHERE feed = ?1 AND parent IS NULL AND location_type = 0 AND norm = ?2
+               AND lat BETWEEN ?3 AND ?4 AND lon BETWEEN ?5 AND ?6",
+        )?;
+        let found = orphans
+            .query_map(
+                params![feed, norm, lat - dlat, lat + dlat, lon - dlon, lon + dlon],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, f64>(1)?,
+                        r.get::<_, f64>(2)?,
+                    ))
+                },
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        ids.extend(
+            found
+                .into_iter()
+                .filter(|(_, a, b)| {
+                    haversine_m(lat, lon, *a, *b) <= crate::lines::SAME_STATION_RADIUS_M
+                })
+                .map(|(id, _, _)| id),
+        );
+    }
     ids.push(stop_id.to_string());
     Ok(ids)
 }
@@ -337,6 +376,23 @@ pub fn departures(
     }
 
     out.retain(|d| d.best_time() >= now - 30);
+    // Las líneas circulares (Metro 6 y 12) llevan el mismo destino en los dos
+    // sentidos: se indica la siguiente estación para distinguirlos.
+    let mut circular: HashMap<(String, String), Option<String>> = HashMap::new();
+    for d in &mut out {
+        let key = (d.trip_id.clone(), d.stop_id.clone());
+        let next = match circular.get(&key) {
+            Some(v) => v.clone(),
+            None => {
+                let v = circular_next_stop(conn, feed, &d.trip_id, &d.stop_id)?;
+                circular.insert(key, v.clone());
+                v
+            }
+        };
+        if let Some(next) = next {
+            d.headsign = format!("Circular → {next}");
+        }
+    }
     out.sort_by_key(|d| (d.best_time(), d.line.clone()));
     // Los tramos de frecuencias de distintos viajes plantilla pueden solaparse.
     let mut seen = std::collections::HashSet::new();
@@ -347,6 +403,15 @@ pub fn departures(
                 d.headsign.clone(),
                 d.scheduled,
                 String::new(),
+            )
+        } else if let Some(num) = &d.train_number {
+            // Renfe publica a veces el mismo tren dos veces (el recorrido entero
+            // y un tramo con el mismo número y horario).
+            (
+                format!("tren:{num}"),
+                d.stop_id.clone(),
+                d.scheduled,
+                d.service_date.to_string(),
             )
         } else {
             (
@@ -360,6 +425,44 @@ pub fn departures(
     });
     out.truncate(limit as usize);
     Ok(out)
+}
+
+/// Si el viaje empieza y acaba en la misma estación (línea circular), nombre de
+/// la parada siguiente a `stop_id`.
+fn circular_next_stop(
+    conn: &Connection,
+    feed: &str,
+    trip_id: &str,
+    stop_id: &str,
+) -> Result<Option<String>> {
+    let ends: Option<(String, String)> = conn
+        .prepare_cached(
+            "SELECT
+               (SELECT s.norm FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+                 WHERE x.feed = ?1 AND x.trip_id = ?2 ORDER BY x.seq LIMIT 1),
+               (SELECT s.norm FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+                 WHERE x.feed = ?1 AND x.trip_id = ?2 ORDER BY x.seq DESC LIMIT 1)",
+        )?
+        .query_row(params![feed, trip_id], |r| {
+            Ok(match (r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?) {
+                (Some(a), Some(b)) => Some((a, b)),
+                _ => None,
+            })
+        })?;
+    match ends {
+        Some((first, last)) if first == last => {}
+        _ => return Ok(None),
+    }
+    Ok(conn
+        .prepare_cached(
+            "SELECT s.name FROM stop_times x JOIN stops s ON s.feed = x.feed AND s.stop_id = x.stop_id
+             WHERE x.feed = ?1 AND x.trip_id = ?2
+               AND x.seq > (SELECT MIN(y.seq) FROM stop_times y WHERE y.feed = ?1 AND y.trip_id = ?2 AND y.stop_id = ?3)
+             ORDER BY x.seq LIMIT 1",
+        )?
+        .query_row(params![feed, trip_id, stop_id], |r| r.get::<_, String>(0))
+        .optional()?
+)
 }
 
 #[allow(clippy::too_many_arguments)]

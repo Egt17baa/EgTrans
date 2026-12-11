@@ -1,5 +1,22 @@
 # Cambios
 
+## Sin publicar
+
+### Correcciones
+- **Estaciones sin salidas**: Carabanchel, Laguna, Carpetana, Conde de Casal,
+  Acacias y otras estaciones de Metro cuyo andén el CRTM publica sin estación
+  padre decían «Sin salidas» al abrirlas desde Líneas, Cerca o Buscar.
+- **Horarios mezclados en el Metro**: con el GTFS del CRTM caducado, la app
+  sumaba el horario de festivo al de cada día laborable (salían trenes «cada
+  10» y «cada 15» a la vez). Ahora se usa el horario habitual de cada día de la
+  semana.
+- **Líneas circulares (Metro 6 y 12)**: los dos sentidos llevaban el mismo
+  destino; ahora cada salida indica la siguiente estación («Circular →
+  Usera») y no se pierde ningún tren cuando coinciden a la misma hora.
+- **Trenes de Renfe repetidos**: algunos AVE, AVLO e Intercity aparecían dos
+  veces en estaciones intermedias (p. ej. Ourense) porque Renfe publica el
+  mismo tren dos veces.
+
 ## v0.2.0 — 11/12/2026
 
 ### Novedades

@@ -12,7 +12,8 @@ use rusqlite::{Connection, params};
 use crate::error::{CoreError, Result};
 use crate::text::{normalize, pretty_name};
 use crate::timeutil::{
-    Date, add_days, date_to_int, now_epoch, parse_gtfs_date, parse_gtfs_time, weekday_index,
+    Date, add_days, date_to_int, int_to_date, now_epoch, parse_gtfs_date, parse_gtfs_time,
+    weekday_index,
 };
 
 /// Avisos de progreso de la importación.
@@ -100,10 +101,9 @@ fn read_calendar<R: Read + Seek>(
     start: Date,
     end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
-    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
-    // Patrón semanal por servicio, para el modo aproximado.
-    let mut weekly: HashMap<String, [bool; 7]> = HashMap::new();
-    let mut added_by_weekday: HashMap<String, [bool; 7]> = HashMap::new();
+    // Periodos semanales (calendar.txt) y excepciones (calendar_dates.txt).
+    let mut periods: Vec<(String, [bool; 7], Date, Date)> = Vec::new();
+    let mut exceptions: Vec<(String, Date, bool)> = Vec::new();
 
     if let Some(f) = open_entry(zip, "calendar.txt")? {
         let mut t = Table::new(f)?;
@@ -119,66 +119,125 @@ fn read_calendar<R: Read + Seek>(
         ]
         .map(|d| t.idx(d));
         while t.next()? {
-            let id = t.get(sid).to_string();
             let mut mask = [false; 7];
             for (i, d) in days.iter().enumerate() {
                 mask[i] = t.get(*d) == "1";
             }
-            let (Some(s), Some(e)) = (parse_gtfs_date(t.get(sd)), parse_gtfs_date(t.get(ed)))
-            else {
-                continue;
-            };
-            let mut d = start.max(s);
-            while d <= end.min(e) {
-                if mask[weekday_index(d)] {
-                    active.entry(id.clone()).or_default().insert(date_to_int(d));
-                }
-                d = add_days(d, 1);
+            if let (Some(s), Some(e)) = (parse_gtfs_date(t.get(sd)), parse_gtfs_date(t.get(ed))) {
+                periods.push((t.get(sid).to_string(), mask, s, e));
             }
-            weekly.insert(id, mask);
         }
     }
     if let Some(f) = open_entry(zip, "calendar_dates.txt")? {
         let mut t = Table::new(f)?;
         let (sid, dt, ex) = (t.idx("service_id"), t.idx("date"), t.idx("exception_type"));
         while t.next()? {
-            let Some(date) = parse_gtfs_date(t.get(dt)) else {
-                continue;
-            };
-            let id = t.get(sid);
-            let added = t.get(ex) == "1";
-            if added {
-                added_by_weekday.entry(id.to_string()).or_default()[weekday_index(date)] = true;
-            }
-            if date < start || date > end {
-                continue;
-            }
-            if added {
-                active
-                    .entry(id.to_string())
-                    .or_default()
-                    .insert(date_to_int(date));
-            } else if let Some(set) = active.get_mut(id) {
-                set.remove(&date_to_int(date));
+            if let Some(date) = parse_gtfs_date(t.get(dt)) {
+                exceptions.push((t.get(sid).to_string(), date, t.get(ex) == "1"));
             }
         }
     }
-    active.retain(|_, v| !v.is_empty());
+
+    let active = services_by_date(&periods, &exceptions, start, end);
     if !active.is_empty() {
-        return Ok((active, false));
+        return Ok((invert(active), false));
     }
-    // El feed está caducado o aún no ha empezado: horarios aproximados por
-    // día de la semana para no dejar al usuario sin información.
-    for (id, mask) in weekly.into_iter().chain(added_by_weekday) {
-        let mut d = start;
-        while d <= end {
-            if mask[weekday_index(d)] {
+    // El feed está caducado o aún no ha empezado: horarios aproximados por día
+    // de la semana para no dejar al usuario sin información. Para cada día se
+    // toma el conjunto de servicios más habitual de ese día en todo el feed
+    // (así un festivo que cayó en jueves no añade su horario a todos los jueves).
+    let Some(first) = periods
+        .iter()
+        .map(|p| p.2)
+        .chain(exceptions.iter().map(|e| e.1))
+        .min()
+    else {
+        return Ok((HashMap::new(), true));
+    };
+    let last = periods
+        .iter()
+        .map(|p| p.3)
+        .chain(exceptions.iter().map(|e| e.1))
+        .max()
+        .unwrap_or(first);
+    // Como mucho los dos últimos años del feed.
+    let first = first.max(add_days(last, -730));
+    let history = services_by_date(&periods, &exceptions, first, last);
+    let mut counts: [HashMap<Vec<String>, (usize, i64)>; 7] = Default::default();
+    for (date, services) in &history {
+        let mut set: Vec<String> = services.iter().cloned().collect();
+        set.sort();
+        let Some(day) = int_to_date(*date) else {
+            continue;
+        };
+        let wd = weekday_index(day);
+        let e = counts[wd].entry(set).or_insert((0, 0));
+        e.0 += 1;
+        e.1 = e.1.max(*date);
+    }
+    // El más frecuente; en caso de empate, el más reciente.
+    let usual: Vec<Option<Vec<String>>> = counts
+        .iter()
+        .map(|c| {
+            c.iter()
+                .max_by_key(|(_, (n, last))| (*n, *last))
+                .map(|(set, _)| set.clone())
+        })
+        .collect();
+    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
+    let mut d = start;
+    while d <= end {
+        if let Some(set) = &usual[weekday_index(d)] {
+            for id in set {
                 active.entry(id.clone()).or_default().insert(date_to_int(d));
+            }
+        }
+        d = add_days(d, 1);
+    }
+    Ok((active, true))
+}
+
+/// Servicios que circulan cada día entre `from` y `to` (fecha → servicios).
+fn services_by_date(
+    periods: &[(String, [bool; 7], Date, Date)],
+    exceptions: &[(String, Date, bool)],
+    from: Date,
+    to: Date,
+) -> HashMap<i64, HashSet<String>> {
+    let mut out: HashMap<i64, HashSet<String>> = HashMap::new();
+    for (id, mask, s, e) in periods {
+        let mut d = from.max(*s);
+        while d <= to.min(*e) {
+            if mask[weekday_index(d)] {
+                out.entry(date_to_int(d)).or_default().insert(id.clone());
             }
             d = add_days(d, 1);
         }
     }
-    Ok((active, true))
+    for (id, date, added) in exceptions {
+        if *date < from || *date > to {
+            continue;
+        }
+        let key = date_to_int(*date);
+        if *added {
+            out.entry(key).or_default().insert(id.clone());
+        } else if let Some(set) = out.get_mut(&key) {
+            set.remove(id);
+        }
+    }
+    out.retain(|_, v| !v.is_empty());
+    out
+}
+
+/// fecha → servicios  ⇒  servicio → fechas.
+fn invert(by_date: HashMap<i64, HashSet<String>>) -> HashMap<String, HashSet<i64>> {
+    let mut out: HashMap<String, HashSet<i64>> = HashMap::new();
+    for (date, services) in by_date {
+        for id in services {
+            out.entry(id).or_default().insert(date);
+        }
+    }
+    out
 }
 
 pub fn import_zip<R: Read + Seek>(

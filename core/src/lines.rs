@@ -317,7 +317,7 @@ struct Station {
 }
 
 /// Radio para unir andenes sin estación padre con la estación del mismo nombre.
-const SAME_STATION_RADIUS_M: f64 = 300.0;
+pub(crate) const SAME_STATION_RADIUS_M: f64 = 300.0;
 
 /// Estación (padre) de cada parada, con su nombre y coordenadas.
 ///
@@ -380,7 +380,7 @@ fn stations_for(
 }
 
 /// Márgenes en grados de latitud y longitud para un radio en metros.
-fn bbox(lat: f64, radius_m: f64) -> (f64, f64) {
+pub(crate) fn bbox(lat: f64, radius_m: f64) -> (f64, f64) {
     let dlat = radius_m / 111_000.0;
     (dlat, dlat / lat.to_radians().cos().max(0.2))
 }
