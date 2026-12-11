@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import es.egtrans.app.ui.theme.AppearanceSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -40,6 +41,10 @@ class SettingsStore(private val context: Context) {
         val emtClientId = stringPreferencesKey("emt_client_id")
         val favorites = stringSetPreferencesKey("favoritos")
         val daysAhead = intPreferencesKey("dias_horarios")
+        val themeMode = stringPreferencesKey("apariencia_modo")
+        val glassStyle = stringPreferencesKey("apariencia_estilo")
+        val palette = stringPreferencesKey("apariencia_paleta")
+        val customSeed = stringPreferencesKey("apariencia_color")
 
         /** Secretos guardados que no se han podido descifrar y hay que volver a pedir. */
         val unreadable = stringSetPreferencesKey("secretos_ilegibles")
@@ -102,6 +107,20 @@ class SettingsStore(private val context: Context) {
         ensureMigrated()
         val enc = key.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.NAP_KEY.field, it) }
         context.dataStore.edit { p -> if (enc == null) remove(p, Secret.NAP_KEY) else store(p, Secret.NAP_KEY, enc) }
+    }
+
+    /** Modo, estilo y paleta elegidos (valores por defecto si no hay nada guardado). */
+    val appearance: Flow<AppearanceSettings> = data.map {
+        AppearanceSettings.fromStored(it[K.themeMode], it[K.glassStyle], it[K.palette], it[K.customSeed])
+    }
+
+    suspend fun setAppearance(value: AppearanceSettings) {
+        context.dataStore.edit {
+            it[K.themeMode] = value.mode.name
+            it[K.glassStyle] = value.style.name
+            it[K.palette] = value.palette.name
+            it[K.customSeed] = AppearanceSettings.opaque(value.customSeed).toString()
+        }
     }
 
     suspend fun setDaysAhead(days: Int) {
