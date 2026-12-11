@@ -160,6 +160,21 @@ impl Http {
             .map_err(CoreError::from)
     }
 
+    /// GET de un texto pequeño con tiempo de espera total y tamaño máximo.
+    pub fn get_string_bounded(
+        &self,
+        url: &str,
+        timeout: Duration,
+        max_bytes: u64,
+    ) -> Result<String> {
+        let mut resp = self.call(url, Method::Get, &[], Some(timeout))?;
+        resp.body_mut()
+            .with_config()
+            .limit(max_bytes)
+            .read_to_string()
+            .map_err(CoreError::from)
+    }
+
     /// Descarga a fichero informando del progreso (bytes, total).
     pub fn download(
         &self,

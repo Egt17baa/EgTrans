@@ -262,6 +262,32 @@ pub fn import_zip_then<R: Read + Seek>(
     progress: &dyn Progress,
     before_commit: &dyn Fn(&Connection) -> Result<()>,
 ) -> Result<ImportStats> {
+    import_zip_filtered(
+        conn,
+        feed,
+        reader,
+        today,
+        days_ahead,
+        progress,
+        &[],
+        before_commit,
+    )
+}
+
+/// Como [`import_zip_then`], pero solo con las líneas de los `route_types` dados
+/// (vacío: todas). Las paradas que no usa ninguna línea importada se quitan, salvo
+/// las estaciones de las que sí se usan y sus accesos.
+#[allow(clippy::too_many_arguments)]
+pub fn import_zip_filtered<R: Read + Seek>(
+    conn: &mut Connection,
+    feed: &str,
+    reader: R,
+    today: Date,
+    days_ahead: u32,
+    progress: &dyn Progress,
+    route_types: &[i64],
+    before_commit: &dyn Fn(&Connection) -> Result<()>,
+) -> Result<ImportStats> {
     let mut zip = zip::ZipArchive::new(reader)?;
     let start = add_days(today, -1);
     let end = add_days(today, i64::from(days_ahead.max(1)));
@@ -321,6 +347,7 @@ pub fn import_zip_then<R: Read + Seek>(
     }
 
     progress.report("líneas", 0, 1);
+    let mut kept_routes: HashSet<String> = HashSet::new();
     if let Some(f) = open_entry(&mut zip, "routes.txt")? {
         let mut t = Table::new(f)?;
         let (id, sn, ln, rt, c, tc) = (
@@ -336,6 +363,11 @@ pub fn import_zip_then<R: Read + Seek>(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         while t.next()? {
+            let route_type = t.get(rt).parse::<i64>().unwrap_or(3);
+            if !route_types.is_empty() && !route_types.contains(&route_type) {
+                continue;
+            }
+            kept_routes.insert(t.get(id).to_string());
             // Renfe Cercanías rellena con espacios internos ("Principe Pio   -Aeropuerto").
             let long = t
                 .get(ln)
@@ -348,7 +380,7 @@ pub fn import_zip_then<R: Read + Seek>(
                 t.get(id),
                 opt(t.get(sn)),
                 opt(&long),
-                t.get(rt).parse::<i64>().unwrap_or(3),
+                route_type,
                 opt(t.get(c)),
                 opt(t.get(tc)),
             ])?;
@@ -373,6 +405,9 @@ pub fn import_zip_then<R: Read + Seek>(
         )?;
         while t.next()? {
             if !services.contains_key(t.get(sid)) {
+                continue;
+            }
+            if !route_types.is_empty() && !kept_routes.contains(t.get(rid)) {
                 continue;
             }
             let headsign = pretty_name(t.get(hs));
@@ -428,6 +463,9 @@ pub fn import_zip_then<R: Read + Seek>(
     }
 
     repair_constant_times(&tx, feed)?;
+    if !route_types.is_empty() {
+        drop_unused_stops(&tx, feed)?;
+    }
 
     if let Some(f) = open_entry(&mut zip, "frequencies.txt")? {
         let mut t = Table::new(f)?;
@@ -466,6 +504,31 @@ pub fn import_zip_then<R: Read + Seek>(
     before_commit(&tx)?;
     tx.commit()?;
     Ok(stats)
+}
+
+/// Quita las paradas que no usa ningún viaje importado. Se conservan las estaciones
+/// de las paradas usadas y los demás elementos de esas estaciones (accesos, andenes).
+fn drop_unused_stops(conn: &Connection, feed: &str) -> Result<()> {
+    conn.execute_batch(
+        "DROP TABLE IF EXISTS temp.used_stations;
+         CREATE TEMP TABLE used_stations(stop_id TEXT PRIMARY KEY) WITHOUT ROWID;",
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO temp.used_stations(stop_id)
+         SELECT s.parent FROM stops s
+         WHERE s.feed = ?1 AND s.parent IS NOT NULL
+           AND EXISTS (SELECT 1 FROM stop_times st WHERE st.feed = s.feed AND st.stop_id = s.stop_id)",
+        [feed],
+    )?;
+    conn.execute(
+        "DELETE FROM stops WHERE feed = ?1
+           AND NOT EXISTS (SELECT 1 FROM stop_times st WHERE st.feed = stops.feed AND st.stop_id = stops.stop_id)
+           AND stop_id NOT IN (SELECT stop_id FROM temp.used_stations)
+           AND (parent IS NULL OR parent NOT IN (SELECT stop_id FROM temp.used_stations))",
+        [feed],
+    )?;
+    conn.execute_batch("DROP TABLE temp.used_stations;")?;
+    Ok(())
 }
 
 /// Hora de salida escrita en el identificador del viaje ("…_09:35:00_…"), como
