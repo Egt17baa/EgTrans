@@ -24,7 +24,7 @@ fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
 const AGENCY: &str =
     "agency_id,agency_name,agency_url,agency_timezone\nA,A,https://example.org,Europe/Madrid\n";
 const CAL: &str = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
-                   S,1,1,1,1,1,1,1,20260101,20271231\n";
+                   S,1,1,1,1,1,1,1,20200101,20991231\n";
 
 /// Metro de Madrid: Sol y Atocha Renfe con andenes, y Pacífico suelta.
 fn metro() -> Vec<u8> {
@@ -600,4 +600,41 @@ fn no_trips_in_two_hours_is_not_found() {
         matches!(&got, Err(CoreError::NotFound { msg }) if msg == "No hay trayectos en las próximas 2 horas"),
         "{got:?}"
     );
+}
+
+#[test]
+fn engine_plans_with_the_public_api() {
+    struct Quiet;
+    impl egtrans_core::SyncListener for Quiet {
+        fn on_progress(&self, _: String, _: u64, _: u64) {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let engine = egtrans_core::EgTrans::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    for (feed, zip) in [("renfe-cercanias", cercanias()), ("crtm-metro", metro())] {
+        let path = dir.path().join(format!("{feed}.zip"));
+        std::fs::write(&path, zip).unwrap();
+        engine
+            .import_feed_file(
+                feed.into(),
+                path.to_string_lossy().into_owned(),
+                3,
+                Box::new(Quiet),
+            )
+            .unwrap();
+    }
+    let from = engine
+        .search_places("guadalajara".into(), 5)
+        .unwrap()
+        .remove(0);
+    let to = engine
+        .search_places("pacifico".into(), 5)
+        .unwrap()
+        .remove(0);
+    // Hoy (la importación usa la fecha real), a las 06:50.
+    let today = egtrans_core::timeutil::local_date(egtrans_core::timeutil::now_epoch());
+    let got = engine
+        .plan_journeys(from.place, to.place, local_epoch(today, 6, 50), false, 3)
+        .unwrap();
+    assert!(!got.is_empty());
+    assert_eq!(got[0].legs.len(), 3);
 }

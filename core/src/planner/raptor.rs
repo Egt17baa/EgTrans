@@ -35,6 +35,8 @@ pub(crate) struct Network {
     /// `(patrón, posición)` de cada parada.
     at_stop: Vec<Vec<(usize, usize)>>,
     foot: Vec<Vec<Footpath>>,
+    /// Segundos para cambiar de tren sin salir de la parada.
+    change: Vec<i64>,
 }
 
 /// Tramo de un trayecto en el espacio de la red (invertido si toca).
@@ -56,7 +58,13 @@ pub(crate) enum RawLeg {
 
 impl Network {
     /// `runs`: paradas de cada viaje como `(índice de parada, llegada, salida)`, en orden.
-    pub fn build(runs: &[Vec<(usize, i64, i64)>], foot: Vec<Vec<Footpath>>, reverse: bool) -> Self {
+    /// `change`: segundos para cambiar de tren en cada parada.
+    pub fn build(
+        runs: &[Vec<(usize, i64, i64)>],
+        foot: Vec<Vec<Footpath>>,
+        change: Vec<i64>,
+        reverse: bool,
+    ) -> Self {
         let n_stops = foot.len();
         let mut trips: Vec<(Vec<usize>, PatternTrip)> = runs
             .iter()
@@ -106,6 +114,7 @@ impl Network {
             patterns,
             at_stop,
             foot,
+            change,
         }
     }
 
@@ -142,10 +151,13 @@ impl Network {
     /// salir lo más tarde posible con la misma llegada.
     pub fn tighten(&self, legs: &mut [RawLeg]) {
         let mut deadline: Option<i64> = None;
+        // Tiempo para cambiar si el siguiente tren se coge en la misma parada.
+        let mut change = 0;
         for leg in legs.iter_mut().rev() {
             match leg {
                 RawLeg::Walk { seconds, .. } => {
                     deadline = deadline.map(|d| d - i64::from(*seconds));
+                    change = 0;
                 }
                 RawLeg::Ride {
                     pattern,
@@ -155,12 +167,14 @@ impl Network {
                 } => {
                     let pat = &self.patterns[*pattern];
                     if let Some(d) = deadline {
+                        let d = d - change;
                         let next = pat.trips.partition_point(|t| t.arr[*alight] <= d);
                         if next > *trip + 1 {
                             *trip = next - 1;
                         }
                     }
                     deadline = Some(pat.trips[*trip].dep[*board]);
+                    change = self.change[pat.stops[*board]];
                 }
             }
         }
@@ -177,6 +191,8 @@ impl Network {
         let rounds = MAX_RIDES + 1;
         // Llegada con k trenes como mucho, y llegadas nuevas de la ronda (en tren o a pie).
         let mut arr = vec![vec![INF; n]; rounds];
+        // Hora a la que se puede coger un tren en cada parada (con el cambio incluido).
+        let mut ready = vec![vec![INF; n]; rounds];
         let mut ride_t = vec![vec![INF; n]; rounds];
         let mut ride_p: Vec<Vec<Option<RawLeg>>> = vec![vec![None; n]; rounds];
         let mut walk_t = vec![vec![INF; n]; rounds];
@@ -189,6 +205,7 @@ impl Network {
         for &o in origins {
             ride_t[0][o] = t0;
             arr[0][o] = t0;
+            ready[0][o] = t0;
             best[o] = t0;
             if !marked[o] {
                 marked[o] = true;
@@ -209,6 +226,7 @@ impl Network {
                     meters: fp.meters,
                 });
                 arr[0][fp.to] = t;
+                ready[0][fp.to] = ready[0][fp.to].min(t);
                 best[fp.to] = t;
                 if !marked[fp.to] {
                     marked[fp.to] = true;
@@ -219,6 +237,7 @@ impl Network {
 
         for k in 1..rounds {
             arr[k] = arr[k - 1].clone();
+            ready[k] = ready[k - 1].clone();
             let mut queue: BTreeMap<usize, usize> = BTreeMap::new();
             for &s in &marked_list {
                 marked[s] = false;
@@ -247,6 +266,7 @@ impl Network {
                                 alight: pos,
                             });
                             arr[k][s] = a;
+                            ready[k][s] = ready[k][s].min(a + self.change[s]);
                             best[s] = a;
                             if is_target[s] {
                                 target_best = a;
@@ -257,14 +277,14 @@ impl Network {
                             }
                         }
                     }
-                    let ready = arr[k - 1][s];
-                    if ready == INF || pos + 1 == pat.stops.len() {
+                    let at = ready[k - 1][s];
+                    if at == INF || pos + 1 == pat.stops.len() {
                         continue;
                     }
-                    if current.is_some_and(|(ti, _)| pat.trips[ti].dep[pos] < ready) {
+                    if current.is_some_and(|(ti, _)| pat.trips[ti].dep[pos] < at) {
                         continue;
                     }
-                    let first = pat.trips.partition_point(|t| t.dep[pos] < ready);
+                    let first = pat.trips.partition_point(|t| t.dep[pos] < at);
                     if first < pat.trips.len() && current.is_none_or(|(ti, _)| first < ti) {
                         current = Some((first, pos));
                     }
@@ -288,6 +308,7 @@ impl Network {
                         meters: fp.meters,
                     });
                     arr[k][fp.to] = t;
+                    ready[k][fp.to] = ready[k][fp.to].min(t);
                     best[fp.to] = t;
                     if is_target[fp.to] {
                         target_best = t;
@@ -359,9 +380,15 @@ impl Network {
             let pat = &self.patterns[pattern];
             let b = pat.stops[board];
             let ready = pat.trips[trip].dep[board];
-            // La etiqueta con la que se subió: la de menos trenes que llega a tiempo.
+            // La etiqueta con la que se subió: la de menos trenes que llega a tiempo
+            // (bajando de otro tren hace falta el tiempo de cambio).
             let Some((j, w)) = (0..k).find_map(|j| {
-                if ride_t[j][b] <= ready {
+                let change = if ride_p[j][b].is_some() {
+                    self.change[b]
+                } else {
+                    0
+                };
+                if ride_t[j][b] != INF && ride_t[j][b] + change <= ready {
                     Some((j, false))
                 } else if walk_t[j][b] <= ready {
                     Some((j, true))
@@ -393,13 +420,31 @@ mod tests {
     }
 
     #[test]
+    fn changing_trains_at_the_same_stop_takes_time() {
+        // Llega a la parada 1 a las 100; el tren que sale a las 150 no da tiempo
+        // (180 s para cambiar), el de las 300 sí.
+        let runs = vec![
+            vec![(0, 0, 0), (1, 100, 100)],
+            vec![(1, 150, 150), (2, 200, 200)],
+            vec![(1, 300, 300), (2, 400, 400)],
+        ];
+        let net = Network::build(&runs, vec![vec![]; 3], vec![180; 3], false);
+        let got = net.search(&[0], &[2], 0);
+        assert_eq!(net.times(&got[0]), (0, 400));
+        // Al ajustar, el primer tren sigue siendo uno que deja 180 s.
+        let mut legs = got[0].clone();
+        net.tighten(&mut legs);
+        assert_eq!(net.times(&legs), (0, 400));
+    }
+
+    #[test]
     fn overtaking_trips_go_to_different_patterns() {
         // El segundo sale después pero llega antes: no pueden compartir patrón.
         let runs = vec![
             vec![(0, 0, 100), (1, 1000, 1000)],
             vec![(0, 0, 200), (1, 500, 500)],
         ];
-        let net = Network::build(&runs, vec![vec![], vec![]], false);
+        let net = Network::build(&runs, vec![vec![], vec![]], vec![0; 2], false);
         assert_eq!(net.patterns.len(), 2);
         let got = net.search(&[0], &[1], 0);
         assert_eq!(got.len(), 1);
@@ -413,7 +458,7 @@ mod tests {
             vec![(0, 300, 300), (1, 400, 400)],
             vec![(0, 500, 500), (1, 600, 600)],
         ];
-        let net = Network::build(&runs, vec![vec![], vec![]], true);
+        let net = Network::build(&runs, vec![vec![], vec![]], vec![0; 2], true);
         // Llegar a la parada 1 a las 450 como tarde: salir de la 0 a las 300.
         let got = net.search(&[1], &[0], -450);
         assert_eq!(net.times(&got[0]), (-400, -300));
@@ -429,7 +474,7 @@ mod tests {
             vec![walk(1, 60), walk(3, 60)],
             vec![walk(2, 60)],
         ];
-        let net = Network::build(&runs, foot, false);
+        let net = Network::build(&runs, foot, vec![0; 4], false);
         assert!(net.search(&[0], &[3], 0).is_empty());
         let got = net.search(&[0], &[2], 0);
         assert_eq!(got[0].len(), 2);
@@ -444,7 +489,7 @@ mod tests {
             vec![(0, 50, 50), (1, 150, 150)],
             vec![(1, 200, 200), (2, 300, 300)],
         ];
-        let net = Network::build(&runs, vec![vec![]; 3], false);
+        let net = Network::build(&runs, vec![vec![]; 3], vec![0; 3], false);
         let mut legs = net.search(&[0], &[2], 0).remove(0);
         assert_eq!(net.times(&legs), (0, 300));
         net.tighten(&mut legs);

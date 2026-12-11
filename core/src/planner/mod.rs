@@ -192,7 +192,18 @@ pub fn plan(
         })
         .collect::<Result<_>>()?;
     let nodes: Vec<StopNode> = stops.data.iter().map(|d| d.node.clone()).collect();
-    let net = Network::build(&run_stops, footpaths::footpaths(&nodes), arrive_by);
+    // Cambiar de tren sin salir de la parada cuenta como un transbordo en la estación.
+    let change: Vec<i64> = nodes
+        .iter()
+        .map(|n| {
+            i64::from(if n.feed == "renfe-cercanias" {
+                footpaths::SAME_STATION_CERCANIAS_S
+            } else {
+                footpaths::SAME_STATION_S
+            })
+        })
+        .collect();
+    let net = Network::build(&run_stops, footpaths::footpaths(&nodes), change, arrive_by);
 
     let (sources, targets, start) = if arrive_by {
         (&to_idx, &from_idx, -time)

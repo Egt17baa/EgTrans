@@ -437,6 +437,36 @@ impl EgTrans {
         crate::lines::line_details(&lock(&self.conn), &feed_id, &line_id)
     }
 
+    /// Estaciones de Cercanías y metro que coinciden con la búsqueda, agrupadas por
+    /// lugar («Sol» junta la de Cercanías y la de Metro).
+    pub fn search_places(
+        &self,
+        query: String,
+        limit: u32,
+    ) -> Result<Vec<crate::planner::PlaceHit>> {
+        crate::planner::search_places(&lock(&self.conn), &query, limit)
+    }
+
+    /// Trayectos de un lugar a otro combinando Cercanías y metros. `time` es la hora de
+    /// salida o, con `arrive_by`, la de llegada (epoch).
+    pub fn plan_journeys(
+        &self,
+        origin: crate::planner::PlaceRef,
+        destination: crate::planner::PlaceRef,
+        time: i64,
+        arrive_by: bool,
+        max_results: u32,
+    ) -> Result<Vec<crate::planner::Journey>> {
+        crate::planner::plan(
+            &lock(&self.conn),
+            &origin,
+            &destination,
+            time,
+            arrive_by,
+            max_results,
+        )
+    }
+
     /// Próximas salidas de una parada, con retrasos de Renfe si los hay.
     pub fn departures(
         &self,
