@@ -65,8 +65,10 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
-    var results by remember { mutableStateOf<List<StopInfo>>(emptyList()) }
-    var title by remember { mutableStateOf<String?>(null) }
+    // Al volver a la pestaña se recuperan las últimas paradas cercanas (10 min) sin pedir otra vez la ubicación.
+    val recent = remember { repo.recentNearby.get() }
+    var results by remember { mutableStateOf(recent ?: emptyList()) }
+    var title by remember { mutableStateOf(if (recent != null) NEARBY else null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var anyFeed by remember { mutableStateOf(true) }
@@ -76,7 +78,13 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
 
     LaunchedEffect(query) {
         if (query.isBlank()) {
-            if (title != "Cerca de ti") results = emptyList()
+            val near = repo.recentNearby.get()
+            if (near != null) {
+                results = near
+                title = NEARBY
+            } else if (title != NEARBY) {
+                results = emptyList()
+            }
             return@LaunchedEffect
         }
         delay(250) // espera a que el usuario deje de escribir
@@ -94,7 +102,13 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
             error = "No se ha podido obtener tu ubicación. Activa la ubicación del dispositivo."
         } else {
             runCatching { repo.nearby(loc.latitude, loc.longitude) }
-                .onSuccess { results = it; title = "Cerca de ti"; query = ""; error = null }
+                .onSuccess {
+                    repo.recentNearby.put(it)
+                    results = it
+                    title = NEARBY
+                    query = ""
+                    error = null
+                }
                 .onFailure { error = it.userMessage() }
         }
         loading = false
@@ -186,6 +200,8 @@ private fun StopRow(s: StopInfo, onClick: () -> Unit) {
         },
     )
 }
+
+private const val NEARBY = "Cerca de ti"
 
 private fun hasLocationPermission(c: Context) =
     ContextCompat.checkSelfPermission(c, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED ||

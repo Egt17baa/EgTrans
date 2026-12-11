@@ -29,9 +29,13 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     // Se crea en el primer uso, siempre desde un hilo de E/S.
     private val core: EgTrans by lazy { EgTrans.withSystemRoots(dataDir, systemCaCertificates()) }
 
+    /** Últimas paradas cercanas: se conservan 10 minutos al cambiar de pestaña o abrir una parada. */
+    val recentNearby = RecentValue<List<StopInfo>>(ttlMillis = 10 * 60_000L)
+
     suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
 
     suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
+        recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
         core.syncFeed(
             feedId,
@@ -45,7 +49,10 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         )
     }
 
-    suspend fun deleteFeed(feedId: String) = withContext(io) { core.deleteFeed(feedId) }
+    suspend fun deleteFeed(feedId: String) = withContext(io) {
+        recentNearby.clear()
+        core.deleteFeed(feedId)
+    }
 
     suspend fun search(query: String): List<StopInfo> = withContext(io) { core.searchStops(query, 60u) }
 
