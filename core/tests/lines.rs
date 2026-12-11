@@ -238,6 +238,8 @@ fn stop_search_ignores_filler_words_and_word_order() {
     assert!(names("la pacif").contains(&"Pacifico".to_string()));
     assert!(names("de opor").contains(&"Oporto".to_string()));
     assert!(names("sol pacifico").is_empty());
+    // Como antes: un trozo de palabra también encuentra la parada.
+    assert!(names("acifi").contains(&"Pacifico".to_string()));
 }
 
 #[test]

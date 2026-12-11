@@ -28,4 +28,16 @@ class LineFilterTest {
         val shown = filterLines(listOf(c5), "c5", listOf(LineStopMatch("10|C5", "C5 algo")))
         assertEquals(listOf(c5 to null), shown.map { it.line to it.via })
     }
+
+    @Test fun unNumeroEncuentraLaLinea() {
+        val n502 = line("N502", "N502", "Madrid ⇄ Alcorcón")
+        assertEquals(listOf(c5), filterLines(listOf(c5, c3), "5", emptyList()).map { it.line })
+        assertEquals(listOf(n502), filterLines(listOf(c5, n502), "502", emptyList()).map { it.line })
+    }
+
+    @Test fun estacionesDeUnaBusquedaAnteriorSoloSiSiguenCoincidiendo() {
+        // Resultado de «puente» mientras ya se ha escrito «puente alc».
+        val stale = listOf(LineStopMatch("10|C5", "Puente Alcocer"), LineStopMatch("10|C3", "Puente de Vallecas"))
+        assertEquals(listOf(c5 to "Puente Alcocer"), filterLines(listOf(c5, c3), "puente alc", stale).map { it.line to it.via })
+    }
 }

@@ -41,6 +41,7 @@ import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.modeIcon
 import es.egtrans.app.ui.text.searchWords
 import es.egtrans.app.ui.theme.glassRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.LineInfo
@@ -94,14 +95,24 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
     }
 
     // Líneas que pasan por una estación con ese nombre («puente alc» → C5).
-    var through by remember { mutableStateOf<List<LineStopMatch>>(emptyList()) }
+    // Se guarda con qué texto se obtuvo: mientras se escribe se sigue usando el anterior
+    // (filterLines descarta lo que ya no coincide), sin vaciar la lista en cada letra.
+    var through by remember { mutableStateOf<Pair<String, List<LineStopMatch>>>("" to emptyList()) }
+    LaunchedEffect(feed?.id, feed?.installed) { through = "" to emptyList() }
     LaunchedEffect(feed?.id, feed?.installed, filter) {
-        through = emptyList()
         if (feed == null || !feed.installed || searchWords(filter).isEmpty()) return@LaunchedEffect
         delay(250) // espera a que se deje de escribir
-        through = runCatching { repo.linesThroughStops(feed.id, filter) }.getOrDefault(emptyList())
+        val found = try {
+            repo.linesThroughStops(feed.id, filter)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList() // la búsqueda por estación es un extra: si falla, queda la búsqueda por nombre
+        }
+        through = filter to found
     }
-    val shown = remember(lines, filter, through) { filterLines(lines, filter, through) }
+    val searching = searchWords(filter).isNotEmpty() && through.first != filter
+    val shown = remember(lines, filter, through) { filterLines(lines, filter, through.second) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Líneas") })
@@ -146,7 +157,7 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
-                if (!loading && shown.isEmpty() && error == null) {
+                if (!loading && !searching && shown.isEmpty() && error == null) {
                     EmptyState("Sin líneas", if (filter.isBlank()) "Esta red no tiene líneas en los datos descargados." else "Ninguna línea coincide con la búsqueda.")
                 }
                 LazyColumn(Modifier.fillMaxSize()) {

@@ -50,7 +50,9 @@ pub fn search_words(query: &str) -> Vec<String> {
     words
 }
 
-/// Si cada palabra buscada es el principio de alguna palabra del nombre ya normalizado.
+/// Si cada palabra buscada es el principio de alguna palabra del nombre ya normalizado
+/// (la misma regla que aplica el SQL de las búsquedas; la app tiene su copia en Kotlin).
+#[cfg(test)]
 pub fn matches_words(normalized_name: &str, words: &[String]) -> bool {
     !words.is_empty()
         && words.iter().all(|w| {

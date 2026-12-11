@@ -8,7 +8,8 @@
 - **Búsqueda por palabras** en Líneas y en Paradas: no hace falta escribir el
   nombre exacto. Se ignoran «de», «la», «del»… y basta con el principio de
   cada palabra: «puente de al» encuentra Puente Alcocer y «martin arev»
-  encuentra Doctor Martín Arévalo.
+  encuentra Doctor Martín Arévalo. Lo de antes sigue valiendo: un trozo del nombre
+  («martin» → Chamartín) o un número de línea («5» → C5).
 
 ## v0.4.0 — 11/12/2026
 

@@ -12,11 +12,15 @@ data class ShownLine(val line: LineInfo, val via: String?)
 fun filterLines(lines: List<LineInfo>, query: String, through: List<LineStopMatch>): List<ShownLine> {
     val words = searchWords(query)
     if (words.isEmpty()) return lines.map { ShownLine(it, null) }
-    val byStation = through.associate { it.lineId to it.stopName }
+    // `through` puede ser de una búsqueda anterior mientras se escribe: solo vale si su
+    // estación sigue coincidiendo con lo que hay escrito ahora.
+    val byStation = through.filter { matchesWords(it.stopName, words) }.associate { it.lineId to it.stopName }
+    val compact = words.joinToString("")
     return lines.mapNotNull { l ->
         val text = listOfNotNull(l.shortName, l.longName, l.section).joinToString(" ")
         when {
-            matchesWords(text, words) -> ShownLine(l, null)
+            // Un número suelto encuentra la línea que lo lleva («5» → C5, «502» → N502).
+            matchesWords(text, words) || searchWords(l.shortName).joinToString("").contains(compact) -> ShownLine(l, null)
             l.lineId in byStation -> ShownLine(l, byStation.getValue(l.lineId))
             else -> null
         }

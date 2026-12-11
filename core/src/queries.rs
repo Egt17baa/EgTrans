@@ -134,14 +134,15 @@ const VISIBLE_STOP: &str = "s.location_type IN (0, 1)
 pub fn search_stops(conn: &Connection, query: &str, limit: u32) -> Result<Vec<StopInfo>> {
     let q = normalize(query);
     let words = crate::text::search_words(query);
-    if q.is_empty() || words.is_empty() {
+    if words.is_empty() {
         return Ok(vec![]);
     }
-    // Cada palabra (sin «de», «la»...) debe ser el principio de una palabra del nombre.
+    // Cada palabra (sin «de», «la»...) debe ser el principio de una palabra del nombre;
+    // también vale, como antes, el texto entero dentro del nombre («martin» → Chamartín).
     let all_words = words_condition("s.norm", 4, words.len());
     let sql = format!(
         "SELECT s.feed, s.stop_id, s.code, s.name, s.lat, s.lon FROM stops s
-         WHERE ({all_words} OR s.code = ?2) AND {VISIBLE_STOP}
+         WHERE (({all_words}) OR s.norm LIKE '%' || ?1 || '%' OR s.code = ?2) AND {VISIBLE_STOP}
          ORDER BY (s.code = ?2) DESC, (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name)
          LIMIT ?3"
     );

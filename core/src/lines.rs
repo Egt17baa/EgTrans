@@ -253,10 +253,13 @@ pub fn lines_through_stops(
     ensure_stop_routes(conn)?;
     let cond = crate::queries::words_condition("s.norm", 2, words.len());
     let sql = format!(
-        "SELECT DISTINCT sr.route_id, s.name FROM stops s
+        // Una fila por ruta, con su estación de nombre más corto (SQLite toma `s.name`
+        // de la fila que da el mínimo).
+        "SELECT sr.route_id, s.name, MIN(length(s.name)) AS len FROM stops s
          JOIN stop_routes sr ON sr.feed = s.feed AND sr.stop_id = s.stop_id
          WHERE s.feed = ?1 AND {cond}
-         ORDER BY length(s.name), s.name LIMIT 2000"
+         GROUP BY sr.route_id
+         ORDER BY len, s.name"
     );
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&feed];
     args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
