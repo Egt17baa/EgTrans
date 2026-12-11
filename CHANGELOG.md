@@ -24,6 +24,13 @@
   sus horas con otro viaje de la misma línea que haga las mismas paradas; si no
   lo hay, solo se muestra la salida de cabecera (su hora real) y el resto de
   paradas aparecen «sin hora» («—») en el detalle del viaje.
+- **AVE y larga distancia en directo sin datos**: Renfe cambia la fecha del
+  final del identificador de cada viaje cada vez que regenera su horario, así
+  que en cuanto el horario descargado tenía un día ningún tren en directo
+  enlazaba con él (salían sin origen, destino ni detalle, y no se encontraban
+  buscando una estación). Ahora se enlazan por número de tren y variante.
+- **Trenes repetidos en el mapa en directo**: un mismo tren publicado con varios
+  viajes aparece una sola vez.
 
 ## v0.2.0 — 11/12/2026
 

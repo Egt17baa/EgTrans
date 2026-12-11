@@ -81,6 +81,13 @@ impl EgTrans {
                 Err(e) => last_err = Some(e),
             }
         }
+        if ok > 0 {
+            // Los viajes de larga distancia cambian de identificador con cada
+            // versión del horario: se enlazan con los del horario descargado.
+            let conn = lock(&self.conn);
+            // Un fallo aquí no impide mostrar el tiempo real tal cual llega.
+            let _ = queries::match_static_trips(&conn, network.feed_id(), &mut snap, t);
+        }
         if ok == 0 {
             if let Some(old) = lock(&self.rt).get(&network) {
                 return Ok(old.clone());

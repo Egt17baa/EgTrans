@@ -773,12 +773,113 @@ pub fn live_trains(
             has_schedule,
         });
     }
+    // Renfe publica a veces un mismo tren con varios viajes (el recorrido
+    // completo y tramos): se deja uno por vehículo, el que tiene horario y más
+    // paradas.
+    let mut stops_count =
+        conn.prepare_cached("SELECT COUNT(*) FROM stop_times WHERE feed = ?1 AND trip_id = ?2")?;
+    let mut best: HashMap<String, (bool, i64, usize)> = HashMap::new();
+    let mut keep = vec![true; out.len()];
+    for (i, (t, v)) in out.iter().zip(&rt.vehicles).enumerate() {
+        let Some(vid) = v.vehicle_id.clone().or_else(|| t.train_number.clone()) else {
+            continue;
+        };
+        let n: i64 = stops_count.query_row(params![feed, t.trip_id], |r| r.get(0))?;
+        let score = (t.has_schedule, n);
+        match best.get(&vid) {
+            Some(&(h, m, _)) if (h, m) >= score => keep[i] = false,
+            Some(&(_, _, j)) => {
+                keep[j] = false;
+                best.insert(vid, (score.0, score.1, i));
+            }
+            None => {
+                best.insert(vid, (score.0, score.1, i));
+            }
+        }
+    }
+    let mut keep = keep.into_iter();
+    out.retain(|_| keep.next().unwrap_or(true));
     out.sort_by(|a, b| {
         natural_key(&a.line)
             .cmp(&natural_key(&b.line))
             .then(a.train_number.cmp(&b.train_number))
     });
     Ok(out)
+}
+
+/// Enlaza los viajes del tiempo real con los del horario descargado.
+///
+/// Renfe termina los `trip_id` de AVE y larga distancia con una fecha
+/// ("0306212026-12-10") que cambia cada vez que regenera el fichero de horarios,
+/// así que en cuanto el horario descargado tiene un día deja de coincidir con el
+/// tiempo real. Si un viaje no existe tal cual, se busca el mismo tren y variante
+/// con otra fecha, prefiriendo el que circula hoy o ayer.
+pub fn match_static_trips(
+    conn: &Connection,
+    feed: &str,
+    rt: &mut RtSnapshot,
+    now: i64,
+) -> Result<()> {
+    let today = local_date(now);
+    let days = [date_to_int(today), date_to_int(add_days(today, -1))];
+    let mut exists = conn.prepare_cached("SELECT 1 FROM trips WHERE feed = ?1 AND trip_id = ?2")?;
+    let mut similar = conn.prepare_cached(
+        "SELECT t.trip_id FROM trips t
+         WHERE t.feed = ?1 AND t.trip_id > ?2 AND t.trip_id < ?2 || '~' AND length(t.trip_id) = length(?2) + 10
+         ORDER BY EXISTS (SELECT 1 FROM service_dates sd WHERE sd.feed = t.feed AND sd.service_id = t.service_id
+                          AND sd.date IN (?3, ?4)) DESC, t.trip_id DESC
+         LIMIT 1",
+    )?;
+    let mut cache: HashMap<String, Option<String>> = HashMap::new();
+    let mut resolve = |id: &str| -> Result<Option<String>> {
+        if let Some(v) = cache.get(id) {
+            return Ok(v.clone());
+        }
+        let found = if exists.exists(params![feed, id])? {
+            None
+        } else {
+            match dated_prefix(id) {
+                Some(prefix) => similar
+                    .query_row(params![feed, prefix, days[0], days[1]], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?,
+                None => None,
+            }
+        };
+        cache.insert(id.to_string(), found.clone());
+        Ok(found)
+    };
+    for v in &mut rt.vehicles {
+        if let Some(id) = resolve(&v.trip_id)? {
+            v.trip_id = id;
+        }
+    }
+    let ids: Vec<String> = rt.trips.keys().cloned().collect();
+    for old in ids {
+        if let Some(new) = resolve(&old)? {
+            if !rt.trips.contains_key(&new) {
+                if let Some(t) = rt.trips.remove(&old) {
+                    rt.trips.insert(new, t);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// "0306212026-12-10" → "030621": quita la fecha AAAA-MM-DD del final.
+fn dated_prefix(id: &str) -> Option<&str> {
+    let cut = id.len().checked_sub(10)?;
+    let tail = id.get(cut..)?.as_bytes();
+    let ok = tail.iter().enumerate().all(|(i, c)| {
+        if i == 4 || i == 7 {
+            *c == b'-'
+        } else {
+            c.is_ascii_digit()
+        }
+    });
+    (ok && cut > 0).then(|| &id[..cut])
 }
 
 pub fn alerts(network: RailNetwork, rt: &RtSnapshot, now: i64) -> Vec<ServiceAlert> {

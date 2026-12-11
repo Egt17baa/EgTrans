@@ -391,3 +391,63 @@ fn trips_with_placeholder_times_are_rebuilt_or_limited_to_the_origin() {
     let known: Vec<bool> = trip.stops.iter().map(|s| s.time_known).collect();
     assert_eq!(known, vec![true, false, false]);
 }
+
+/// Renfe cambia la fecha del final de los trip_id de AVE y larga distancia en
+/// cada versión del horario: el tiempo real de hoy no coincidía con el horario
+/// descargado ayer y ningún tren tenía origen, destino ni detalle.
+#[test]
+fn live_long_distance_trains_match_yesterdays_timetable() {
+    let (_d, conn) = import(
+        "renfe-ld",
+        &[
+            AGENCY,
+            EVERY_DAY,
+            (
+                "stops.txt",
+                "stop_id,stop_name,stop_lat,stop_lon\n\
+                 71801,Barcelona-Sants,41.379,2.140\n04040,Zaragoza Delicias,41.658,-0.911\n60000,Madrid-Puerta de Atocha,40.406,-3.689\n",
+            ),
+            (
+                "routes.txt",
+                "route_id,route_short_name,route_long_name,route_type\nAV,AVE,AVE,2\n",
+            ),
+            (
+                "trips.txt",
+                "route_id,service_id,trip_id,trip_headsign,trip_short_name\n\
+                 AV,S,0306212026-12-09,,03062\nAV,S,0306222026-12-09,,03062\n",
+            ),
+            (
+                "stop_times.txt",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+                 0306212026-12-09,06:25:00,06:25:00,71801,1\n0306212026-12-09,07:37:00,07:39:00,04040,2\n0306212026-12-09,09:40:00,09:40:00,60000,3\n\
+                 0306222026-12-09,07:37:00,07:39:00,04040,1\n0306222026-12-09,09:40:00,09:40:00,60000,2\n",
+            ),
+        ],
+    );
+    let json = r#"{"header":{"timestamp":"0"},"entity":[
+      {"id":"VP_1","vehicle":{"trip":{"tripId":"0306212026-12-10"},"position":{"latitude":41.52,"longitude":-0.18},"stopId":"04040","vehicle":{"id":"03062","label":"03062"}}},
+      {"id":"VP_2","vehicle":{"trip":{"tripId":"0306222026-12-10"},"position":{"latitude":41.52,"longitude":-0.18},"stopId":"04040","vehicle":{"id":"03062","label":"03062"}}},
+      {"id":"TU_1","tripUpdate":{"trip":{"tripId":"0306212026-12-10"},"stopTimeUpdate":[{"arrival":{"delay":540},"stopId":"04040"}],"delay":540}}
+    ]}"#;
+    let mut snap = egtrans_core::realtime::RtSnapshot::default();
+    snap.merge(egtrans_core::realtime::parse(json).unwrap());
+    let now = local_epoch(friday(), 7, 24);
+    queries::match_static_trips(&conn, "renfe-ld", &mut snap, now).unwrap();
+    let trains = queries::live_trains(
+        &conn,
+        egtrans_core::model::RailNetwork::LargaDistancia,
+        &snap,
+    )
+    .unwrap();
+    assert_eq!(
+        trains.len(),
+        1,
+        "un tren, aunque Renfe lo publique dos veces"
+    );
+    let t = &trains[0];
+    assert!(t.has_schedule);
+    assert_eq!(t.trip_id, "0306212026-12-09");
+    assert_eq!(t.origin.as_deref(), Some("Barcelona-Sants"));
+    assert_eq!(t.destination.as_deref(), Some("Madrid-Puerta de Atocha"));
+    assert_eq!(t.delay_secs, Some(540));
+}
