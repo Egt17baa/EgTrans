@@ -3,6 +3,7 @@
 //! Todo se calcula en el dispositivo con los horarios descargados.
 
 mod places;
+pub(crate) mod timetable;
 
 pub use places::{resolve, search_places};
 
