@@ -60,6 +60,14 @@ CREATE TABLE IF NOT EXISTS stop_times(
     PRIMARY KEY(feed, trip_id, seq)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS stop_times_stop ON stop_times(feed, stop_id, dep);
+-- Viajes que el feed publica con la misma hora en todas las paradas y no se han
+-- podido reconstruir: solo se conoce la salida de la primera parada.
+CREATE TABLE IF NOT EXISTS untimed_trips(
+    feed TEXT NOT NULL,
+    trip_id TEXT NOT NULL,
+    first_seq INTEGER NOT NULL,
+    PRIMARY KEY(feed, trip_id)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS service_dates(
     feed TEXT NOT NULL,
     service_id TEXT NOT NULL,
@@ -98,6 +106,7 @@ pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
         "stop_times",
         "service_dates",
         "frequencies",
+        "untimed_trips",
         "stop_routes",
         "feeds",
     ] {

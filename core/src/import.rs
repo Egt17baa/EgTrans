@@ -413,6 +413,8 @@ pub fn import_zip<R: Read + Seek>(
         progress.report("horarios", total, total);
     }
 
+    repair_constant_times(&tx, feed)?;
+
     if let Some(f) = open_entry(&mut zip, "frequencies.txt")? {
         let mut t = Table::new(f)?;
         let (tid, st, et, hw) = (
@@ -449,6 +451,116 @@ pub fn import_zip<R: Read + Seek>(
     crate::db::build_stop_routes(&tx, feed)?;
     tx.commit()?;
     Ok(stats)
+}
+
+/// Hora de salida escrita en el identificador del viaje ("…_09:35:00_…"), como
+/// hace el CRTM en los interurbanos.
+fn start_from_trip_id(trip_id: &str) -> Option<i64> {
+    let b = trip_id.as_bytes();
+    (0..b.len().saturating_sub(7)).find_map(|i| {
+        let w = &b[i..i + 8];
+        let digits = [0, 1, 3, 4, 6, 7].iter().all(|&k| w[k].is_ascii_digit());
+        if !(digits && w[2] == b':' && w[5] == b':') {
+            return None;
+        }
+        let n = |k: usize| i64::from(w[k] - b'0') * 10 + i64::from(w[k + 1] - b'0');
+        (n(3) < 60 && n(6) < 60).then(|| n(0) * 3600 + n(3) * 60 + n(6))
+    })
+}
+
+/// El GTFS de interurbanos del CRTM trae miles de viajes con la misma hora en
+/// todas las paradas (casi siempre 01:00, un relleno). Si otro viaje de la misma
+/// línea hace las mismas paradas con horas reales, se copian sus tiempos desde la
+/// hora de salida del viaje; si no, solo se conserva la salida de cabecera.
+fn repair_constant_times(conn: &Connection, feed: &str) -> Result<()> {
+    let bad: Vec<(String, String, i64)> = conn
+        .prepare(
+            "SELECT st.trip_id, t.route_id, MIN(st.dep) FROM stop_times st
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             WHERE st.feed = ?1 GROUP BY st.trip_id
+             HAVING COUNT(*) > 2 AND MIN(st.dep) = MAX(st.dep) AND MIN(st.arr) = MAX(st.arr)",
+        )?
+        .query_map(params![feed], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<std::result::Result<_, _>>()?;
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let bad_ids: HashSet<&str> = bad.iter().map(|b| b.0.as_str()).collect();
+    let routes: HashSet<&str> = bad.iter().map(|b| b.1.as_str()).collect();
+
+    // Recorridos con horas reales de esas líneas: (línea, paradas) → tiempos
+    // relativos (llegada, salida) de cada parada.
+    type Pattern = (String, Vec<String>);
+    let mut timed: HashMap<Pattern, Vec<(i64, i64)>> = HashMap::new();
+    let mut stops_of: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+    {
+        let mut st = conn.prepare(
+            "SELECT st.trip_id, t.route_id, st.seq, st.stop_id, st.arr, st.dep FROM stop_times st
+             JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
+             WHERE st.feed = ?1 ORDER BY st.trip_id, st.seq",
+        )?;
+        let mut rows = st.query(params![feed])?;
+        let mut cur: Option<(String, String)> = None;
+        let mut seq_stops: Vec<(i64, String)> = Vec::new();
+        let mut times: Vec<(i64, i64)> = Vec::new();
+        let mut flush = |cur: &Option<(String, String)>,
+                         seq_stops: &mut Vec<(i64, String)>,
+                         times: &mut Vec<(i64, i64)>| {
+            if let Some((trip, route)) = cur {
+                if bad_ids.contains(trip.as_str()) {
+                    stops_of.insert(trip.clone(), std::mem::take(seq_stops));
+                } else if let Some(&(_, d0)) = times.first() {
+                    let key = (
+                        route.clone(),
+                        seq_stops.iter().map(|s| s.1.clone()).collect(),
+                    );
+                    let rel = times.iter().map(|&(a, d)| (a - d0, d - d0)).collect();
+                    timed.entry(key).or_insert(rel);
+                }
+            }
+            seq_stops.clear();
+            times.clear();
+        };
+        while let Some(r) = rows.next()? {
+            let route: String = r.get(1)?;
+            if !routes.contains(route.as_str()) {
+                continue;
+            }
+            let trip: String = r.get(0)?;
+            if cur.as_ref().is_none_or(|c| c.0 != trip) {
+                flush(&cur, &mut seq_stops, &mut times);
+                cur = Some((trip, route));
+            }
+            seq_stops.push((r.get(2)?, r.get(3)?));
+            times.push((r.get(4)?, r.get(5)?));
+        }
+        flush(&cur, &mut seq_stops, &mut times);
+    }
+
+    let mut upd = conn.prepare(
+        "UPDATE stop_times SET arr = ?4, dep = ?5 WHERE feed = ?1 AND trip_id = ?2 AND seq = ?3",
+    )?;
+    let mut untimed = conn.prepare(
+        "INSERT OR REPLACE INTO untimed_trips(feed, trip_id, first_seq) VALUES (?1, ?2, ?3)",
+    )?;
+    for (trip, route, constant) in &bad {
+        let Some(stops) = stops_of.get(trip) else {
+            continue;
+        };
+        let start = start_from_trip_id(trip).unwrap_or(*constant);
+        let key = (route.clone(), stops.iter().map(|s| s.1.clone()).collect());
+        if let Some(rel) = timed.get(&key) {
+            for ((seq, _), (a, d)) in stops.iter().zip(rel) {
+                upd.execute(params![feed, trip, seq, start + a, start + d])?;
+            }
+        } else {
+            for (seq, _) in stops {
+                upd.execute(params![feed, trip, seq, start, start])?;
+            }
+            untimed.execute(params![feed, trip, stops[0].0])?;
+        }
+    }
+    Ok(())
 }
 
 /// Algunos feeds (EMT Madrid) publican cada autobús como un viaje con su hora

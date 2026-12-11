@@ -294,3 +294,100 @@ fn informative_frequencies_do_not_multiply_buses() {
     let times: Vec<i64> = deps.iter().map(|d| (d.scheduled - now) / 60).collect();
     assert_eq!(times, vec![1, 8, 15]);
 }
+
+/// Interurbanos del CRTM: miles de viajes con todas las paradas a la 01:00 y
+/// la hora real de salida solo en el identificador del viaje.
+#[test]
+fn trips_with_placeholder_times_are_rebuilt_or_limited_to_the_origin() {
+    let (_d, conn) = import(
+        "crtm-interurbanos",
+        &[
+            AGENCY,
+            EVERY_DAY,
+            (
+                "stops.txt",
+                "stop_id,stop_name,stop_lat,stop_lon\n\
+                 a,Origen,40.40,-3.60\nb,Medio,40.41,-3.61\nc,Final,40.42,-3.62\nx,Otra,40.43,-3.63\n",
+            ),
+            (
+                "routes.txt",
+                "route_id,route_short_name,route_long_name,route_type\nR,350A,Línea,3\nQ,350B,Línea,3\n",
+            ),
+            (
+                "trips.txt",
+                "route_id,service_id,trip_id,trip_headsign\n\
+                 R,S,bueno_08:00:00_,Final\nR,S,malo_09:35:00_,Final\nQ,S,solo_10:15:00_,Otra\n",
+            ),
+            (
+                "stop_times.txt",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+                 bueno_08:00:00_,08:00:00,08:00:00,a,1\nbueno_08:00:00_,08:10:00,08:10:00,b,2\nbueno_08:00:00_,08:25:00,08:25:00,c,3\n\
+                 malo_09:35:00_,01:00:00,01:00:00,a,1\nmalo_09:35:00_,01:00:00,01:00:00,b,2\nmalo_09:35:00_,01:00:00,01:00:00,c,3\n\
+                 solo_10:15:00_,01:00:01,01:00:01,a,1\nsolo_10:15:00_,01:00:01,01:00:01,b,2\nsolo_10:15:00_,01:00:01,01:00:01,x,3\n",
+            ),
+        ],
+    );
+    let feed = "crtm-interurbanos";
+    let hm = |d: &egtrans_core::model::Departure| {
+        let s = d.scheduled - local_epoch(friday(), 0, 0);
+        (s / 3600, s % 3600 / 60)
+    };
+    // Nada a la 01:00.
+    let night = queries::departures(
+        &conn,
+        feed,
+        "a",
+        local_epoch(friday(), 0, 30),
+        20,
+        3600,
+        None,
+    )
+    .unwrap();
+    assert!(night.is_empty(), "{night:?}");
+    // El viaje malo con hermano bueno recupera sus horas: 09:35 en a, 09:45 en b.
+    let at_b = queries::departures(
+        &conn,
+        feed,
+        "b",
+        local_epoch(friday(), 9, 0),
+        20,
+        3600,
+        None,
+    )
+    .unwrap();
+    assert_eq!(at_b.iter().map(hm).collect::<Vec<_>>(), vec![(9, 45)]);
+    // El que no tiene hermano: solo la salida de cabecera, a su hora real.
+    let at_a = queries::departures(
+        &conn,
+        feed,
+        "a",
+        local_epoch(friday(), 10, 0),
+        20,
+        3600,
+        None,
+    )
+    .unwrap();
+    assert_eq!(at_a.iter().map(hm).collect::<Vec<_>>(), vec![(10, 15)]);
+    let at_b = queries::departures(
+        &conn,
+        feed,
+        "b",
+        local_epoch(friday(), 10, 0),
+        20,
+        3600,
+        None,
+    )
+    .unwrap();
+    assert!(at_b.is_empty(), "{at_b:?}");
+    let trip = queries::trip_details(
+        &conn,
+        feed,
+        "solo_10:15:00_",
+        Some(20261211),
+        local_epoch(friday(), 10, 0),
+        None,
+    )
+    .unwrap();
+    let known: Vec<bool> = trip.stops.iter().map(|s| s.time_known).collect();
+    assert_eq!(known, vec![true, false, false]);
+}

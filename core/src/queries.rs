@@ -296,6 +296,7 @@ pub fn departures(
              WHERE st.feed = ?1 AND st.dep BETWEEN ?3 AND ?4 AND st.stop_id IN ({in_ids})
                AND {not_last}
                AND NOT EXISTS (SELECT 1 FROM frequencies f WHERE f.feed = st.feed AND f.trip_id = st.trip_id)
+               AND NOT EXISTS (SELECT 1 FROM untimed_trips u WHERE u.feed = st.feed AND u.trip_id = st.trip_id AND st.seq > u.first_seq)
              ORDER BY st.dep LIMIT 300"
         );
         let mut vals: Vec<Value> =
@@ -577,6 +578,13 @@ pub fn trip_details(
         .optional()?
         .ok_or_else(|| CoreError::not_found(format!("viaje {trip_id}")))?;
 
+    let first_timed_only: Option<i64> = conn
+        .query_row(
+            "SELECT first_seq FROM untimed_trips WHERE feed = ?1 AND trip_id = ?2",
+            params![feed, trip_id],
+            |r| r.get(0),
+        )
+        .optional()?;
     let mut st = conn.prepare_cached(
         "SELECT st.stop_id, COALESCE(s.name, st.stop_id), s.lat, s.lon, st.seq, st.arr, st.dep
          FROM stop_times st LEFT JOIN stops s ON s.feed = st.feed AND s.stop_id = st.stop_id
@@ -590,6 +598,8 @@ pub fn trip_details(
                 lat: r.get(2)?,
                 lon: r.get(3)?,
                 seq: r.get(4)?,
+                time_known: first_timed_only
+                    .is_none_or(|f| r.get::<_, i64>(4).is_ok_and(|q| q <= f)),
                 scheduled_arrival: base + r.get::<_, i64>(5)?,
                 scheduled_departure: base + r.get::<_, i64>(6)?,
                 estimated_arrival: None,

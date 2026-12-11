@@ -19,6 +19,11 @@
 - **Autobuses de EMT multiplicados**: EMT publica cada autobús con su hora real
   y además el intervalo de la franja; la app tomaba ese intervalo como plantilla
   e inventaba autobuses (varios por minuto). Ahora se usan las horas reales.
+- **Interurbanos a la 01:00**: el CRTM publica unos 5.700 viajes de 69 líneas
+  con todas las paradas a la misma hora (casi siempre 01:00). Se reconstruyen
+  sus horas con otro viaje de la misma línea que haga las mismas paradas; si no
+  lo hay, solo se muestra la salida de cabecera (su hora real) y el resto de
+  paradas aparecen «sin hora» («—») en el detalle del viaje.
 
 ## v0.2.0 — 11/12/2026
 

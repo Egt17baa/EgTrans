@@ -101,6 +101,9 @@ pub struct TripStop {
     pub lat: Option<f64>,
     pub lon: Option<f64>,
     pub seq: i64,
+    /// `false` si la fuente no da la hora de paso por esta parada (las horas
+    /// programadas son entonces las de salida del viaje y no deben mostrarse).
+    pub time_known: bool,
     pub scheduled_arrival: i64,
     pub scheduled_departure: i64,
     pub estimated_arrival: Option<i64>,
