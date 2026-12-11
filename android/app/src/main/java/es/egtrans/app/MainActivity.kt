@@ -39,6 +39,7 @@ import androidx.navigation.navArgument
 import es.egtrans.app.ui.lines.LineScreen
 import es.egtrans.app.ui.lines.LinesScreen
 import es.egtrans.app.ui.live.LiveScreen
+import es.egtrans.app.ui.settings.AppearanceScreen
 import es.egtrans.app.ui.settings.DataScreen
 import es.egtrans.app.ui.settings.LicensesScreen
 import es.egtrans.app.ui.stops.StopScreen
@@ -161,7 +162,8 @@ private fun AppRoot(app: EgTransApp) {
             composable("stops") {
                 StopsScreen(app.repository, app.settings, onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) }, onGoToData = { nav.navigate("data") })
             }
-            composable("data") { DataScreen(app.repository, app.settings, onOpenLicenses = { nav.navigate("licenses") }) }
+            composable("data") { DataScreen(app.repository, app.settings, onOpenLicenses = { nav.navigate("licenses") }, onOpenAppearance = { nav.navigate("appearance") }) }
+            composable("appearance") { AppearanceScreen(app.settings, onBack = { nav.popBackStack() }) }
             composable("licenses") { LicensesScreen(onBack = { nav.popBackStack() }) }
             composable(
                 "stop/{feed}/{stop}",
