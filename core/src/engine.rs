@@ -11,6 +11,7 @@ use rusqlite::{Connection, params};
 use zeroize::Zeroizing;
 
 use crate::catalog::{self, FeedInfo, RealtimeKind};
+use crate::crtm::{self, CrtmArrival};
 use crate::emt::{self, BusArrival, EmtCredentials, TokenCache};
 use crate::error::{CoreError, Result};
 use crate::http::Http;
@@ -36,7 +37,13 @@ pub struct EgTrans {
     http: Http,
     rt: Mutex<HashMap<RailNetwork, RtSnapshot>>,
     emt_token: Mutex<TokenCache>,
+    /// Llegadas del CRTM por código de parada: hora de la última consulta y la
+    /// última respuesta buena (`None` si nunca la hubo).
+    crtm: Mutex<HashMap<String, CrtmCacheEntry>>,
 }
+
+/// Hora de la última consulta al CRTM y su última respuesta buena.
+type CrtmCacheEntry = (i64, Option<Vec<CrtmArrival>>);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -147,6 +154,7 @@ impl EgTrans {
             http: Http::with_roots(system_roots),
             rt: Mutex::new(HashMap::new()),
             emt_token: Mutex::new(TokenCache::default()),
+            crtm: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -369,6 +377,57 @@ impl EgTrans {
     /// Olvida el token de la EMT (al borrar o cambiar las credenciales).
     pub fn emt_logout(&self) {
         lock(&self.emt_token).clear();
+    }
+
+    /// Llegadas en tiempo real del CRTM a una parada de Metro, Metro Ligero,
+    /// interurbanos, urbanos o EMT. Guarda cada respuesta 30 s y, aunque se pida
+    /// actualizar (`force`), no pregunta más de una vez cada 10 s por parada. Si el
+    /// CRTM falla y hay una respuesta anterior, devuelve esa.
+    pub fn crtm_arrivals(
+        &self,
+        feed_id: String,
+        stop_id: String,
+        force: bool,
+    ) -> Result<Vec<CrtmArrival>> {
+        let code = crtm::stop_code(&feed_id, &stop_id)
+            .ok_or_else(|| CoreError::data("esta parada no tiene tiempo real del CRTM"))?;
+        let t = now();
+        let fresh = |list: &[CrtmArrival]| -> Vec<CrtmArrival> {
+            list.iter().filter(|a| a.time >= t - 60).cloned().collect()
+        };
+        let cached = lock(&self.crtm).get(&code).cloned();
+        let unavailable = || CoreError::Network {
+            msg: "el tiempo real del CRTM no responde".into(),
+        };
+        if let Some((at, list)) = &cached {
+            if !crtm::needs_fetch(Some(*at), t, force) {
+                return list.as_deref().map(fresh).ok_or_else(unavailable);
+            }
+        }
+        let url = format!(
+            "{}?codStop={code}&type=1&orderBy=2&stopTimesByIti=3",
+            crtm::STOP_TIMES_URL
+        );
+        let result = self
+            .http
+            .get_json(&url, &[])
+            .map(|v| crtm::parse_stop_times(&v, t));
+        let previous = cached.and_then(|(_, list)| list);
+        let mut cache = lock(&self.crtm);
+        if cache.len() > 200 {
+            cache.retain(|_, (at, _)| t - *at < crtm::CACHE_SECS);
+        }
+        match result {
+            Ok(list) => {
+                cache.insert(code, (t, Some(list.clone())));
+                Ok(list)
+            }
+            Err(e) => {
+                // Se anota el intento para no volver a preguntar enseguida.
+                cache.insert(code, (t, previous.clone()));
+                previous.as_deref().map(fresh).ok_or(e)
+            }
+        }
     }
 
     /// Para que la interfaz sepa si un feed tiene tiempo real.

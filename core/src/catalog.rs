@@ -22,8 +22,11 @@ pub enum RealtimeKind {
     RenfeCercanias,
     /// GTFS-RT de Renfe AV / Larga y Media Distancia.
     RenfeLargaDistancia,
-    /// API MobilityLabs de la EMT (requiere cuenta gratuita del usuario).
+    /// API MobilityLabs de la EMT (requiere cuenta gratuita del usuario); sin
+    /// cuenta se usa el tiempo real del CRTM.
     EmtMadrid,
+    /// Llegadas en tiempo real del CRTM (servicio de los widgets de crtm.es).
+    Crtm,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -97,7 +100,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         name: "Metro de Madrid",
         operator: "Metro de Madrid / CRTM",
         mode: TransportMode::Metro,
-        realtime: RealtimeKind::None,
+        realtime: RealtimeKind::Crtm,
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/5c7f2951962540d69ffe8f640d94c246/data",
         approx_size_mb: 2,
         requires_nap_key: false,
@@ -109,7 +112,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         name: "Metro Ligero y Tranvía de Parla",
         operator: "CRTM",
         mode: TransportMode::MetroLigero,
-        realtime: RealtimeKind::None,
+        realtime: RealtimeKind::Crtm,
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/aaed26cc0ff64b0c947ac0bc3e033196/data",
         approx_size_mb: 1,
         requires_nap_key: false,
@@ -133,7 +136,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         name: "Autobuses interurbanos de la Comunidad de Madrid",
         operator: "CRTM",
         mode: TransportMode::BusInterurbano,
-        realtime: RealtimeKind::None,
+        realtime: RealtimeKind::Crtm,
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/885399f83408473c8d815e40c5e702b7/data",
         approx_size_mb: 74,
         requires_nap_key: false,
@@ -145,7 +148,7 @@ pub(crate) const FEEDS: &[FeedDef] = &[
         name: "Autobuses urbanos de otros municipios de Madrid",
         operator: "CRTM",
         mode: TransportMode::BusUrbano,
-        realtime: RealtimeKind::None,
+        realtime: RealtimeKind::Crtm,
         url: "https://crtm.maps.arcgis.com/sharing/rest/content/items/357e63c2904f43aeb5d8a267a64346d8/data",
         approx_size_mb: 20,
         requires_nap_key: false,

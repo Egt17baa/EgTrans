@@ -50,11 +50,22 @@ pub fn parse_stop_times(v: &Value, now: i64) -> Vec<CrtmArrival> {
         Some(o @ Value::Object(_)) => vec![o],
         _ => return Vec::new(),
     };
-    let text = |t: &Value, path: &str| t.pointer(path).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let text = |t: &Value, path: &str| {
+        t.pointer(path)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
     let mut out: Vec<CrtmArrival> = list
         .into_iter()
         .filter_map(|t| {
-            let time = t.get("time")?.as_str()?.parse::<jiff::Timestamp>().ok()?.as_second();
+            let time = t
+                .get("time")?
+                .as_str()?
+                .parse::<jiff::Timestamp>()
+                .ok()?
+                .as_second();
             if time < now - 60 {
                 return None;
             }
@@ -75,6 +86,21 @@ pub fn parse_stop_times(v: &Value, now: i64) -> Vec<CrtmArrival> {
     out
 }
 
+/// Segundos que vale una respuesta guardada.
+pub const CACHE_SECS: i64 = 30;
+/// Mínimo entre dos peticiones a la misma parada, aunque se pida actualizar.
+pub const MIN_GAP_SECS: i64 = 10;
+
+/// Si hay que volver a preguntar al CRTM por una parada consultada en `last`.
+pub fn needs_fetch(last: Option<i64>, now: i64, force: bool) -> bool {
+    let Some(last) = last else { return true };
+    let age = now - last;
+    if age < 0 {
+        return true; // el reloj ha ido hacia atrás
+    }
+    age >= if force { MIN_GAP_SECS } else { CACHE_SECS }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -82,12 +108,30 @@ mod tests {
 
     #[test]
     fn stop_codes_for_each_network() {
-        assert_eq!(stop_code("crtm-metro", "par_4_271").as_deref(), Some("4_271"));
-        assert_eq!(stop_code("crtm-metro", "est_4_271").as_deref(), Some("4_271"));
-        assert_eq!(stop_code("crtm-metro", "acc_4_43_127").as_deref(), Some("4_43"));
-        assert_eq!(stop_code("crtm-metro-ligero", "par_10_1").as_deref(), Some("10_1"));
-        assert_eq!(stop_code("crtm-interurbanos", "par_8_09568").as_deref(), Some("8_09568"));
-        assert_eq!(stop_code("crtm-urbanos", "par_9_10500").as_deref(), Some("9_10500"));
+        assert_eq!(
+            stop_code("crtm-metro", "par_4_271").as_deref(),
+            Some("4_271")
+        );
+        assert_eq!(
+            stop_code("crtm-metro", "est_4_271").as_deref(),
+            Some("4_271")
+        );
+        assert_eq!(
+            stop_code("crtm-metro", "acc_4_43_127").as_deref(),
+            Some("4_43")
+        );
+        assert_eq!(
+            stop_code("crtm-metro-ligero", "par_10_1").as_deref(),
+            Some("10_1")
+        );
+        assert_eq!(
+            stop_code("crtm-interurbanos", "par_8_09568").as_deref(),
+            Some("8_09568")
+        );
+        assert_eq!(
+            stop_code("crtm-urbanos", "par_9_10500").as_deref(),
+            Some("9_10500")
+        );
         assert_eq!(stop_code("emt-madrid", "72").as_deref(), Some("6_72"));
     }
 
@@ -135,8 +179,24 @@ mod tests {
 
     #[test]
     fn empty_or_unexpected_responses_give_nothing() {
-        for v in [json!({}), json!({"stopTimes": {"times": {}}}), json!({"error": 1, "message": "x"}), json!([1, 2])] {
+        for v in [
+            json!({}),
+            json!({"stopTimes": {"times": {}}}),
+            json!({"error": 1, "message": "x"}),
+            json!([1, 2]),
+        ] {
             assert!(parse_stop_times(&v, NOW).is_empty(), "{v}");
         }
+    }
+
+    #[test]
+    fn asks_again_only_when_the_cache_is_old_or_on_refresh_after_ten_seconds() {
+        assert!(needs_fetch(None, NOW, false));
+        assert!(!needs_fetch(Some(NOW - 29), NOW, false));
+        assert!(needs_fetch(Some(NOW - 30), NOW, false));
+        assert!(!needs_fetch(Some(NOW - 9), NOW, true));
+        assert!(needs_fetch(Some(NOW - 10), NOW, true));
+        // Un reloj que va hacia atrás no bloquea las consultas para siempre.
+        assert!(needs_fetch(Some(NOW + 3600), NOW, false));
     }
 }
