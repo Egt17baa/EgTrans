@@ -37,15 +37,15 @@ private fun colorScheme(p: PaletteColors, dark: Boolean): ColorScheme {
     val base = if (dark) darkColorScheme() else lightColorScheme()
     return base.copy(
         primary = c(p.primary),
-        onPrimary = Color.White,
+        onPrimary = c(ColorMath.onColor(p.primary)),
         primaryContainer = c(ColorMath.withAlpha(p.primary, 0.35f)),
         onPrimaryContainer = c(p.onSurface),
         secondary = c(p.secondary),
-        onSecondary = c(p.bgBottom),
+        onSecondary = c(ColorMath.onColor(p.secondary)),
         secondaryContainer = c(ColorMath.withAlpha(p.secondary, 0.4f)),
         onSecondaryContainer = c(p.onSurface),
         tertiary = c(p.tertiary),
-        onTertiary = c(p.bgBottom),
+        onTertiary = c(ColorMath.onColor(p.tertiary)),
         background = Color.Transparent,
         onBackground = c(p.onSurface),
         surface = Color.Transparent,
@@ -61,7 +61,7 @@ private fun colorScheme(p: PaletteColors, dark: Boolean): ColorScheme {
         outline = c(ColorMath.withAlpha(p.onSurface, 0.4f)),
         outlineVariant = c(ColorMath.withAlpha(p.onSurface, 0.15f)),
         error = c(p.late),
-        onError = c(p.bgBottom),
+        onError = c(ColorMath.onColor(p.late)),
     )
 }
 

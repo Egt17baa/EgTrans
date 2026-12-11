@@ -50,7 +50,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.MaterialTheme
 import es.egtrans.app.ui.theme.AuroraBackground
-import es.egtrans.app.ui.theme.AppearanceSettings
+import kotlinx.coroutines.runBlocking
 import es.egtrans.app.ui.theme.ThemeMode
 import es.egtrans.app.ui.theme.EgTransTheme
 import es.egtrans.app.ui.theme.GlassBox
@@ -62,8 +62,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as EgTransApp
+        // Se lee antes del primer fotograma para no mostrar un instante el tema por defecto.
+        val initial = runBlocking { app.settings.initialAppearance() }
         setContent {
-            val settings by app.settings.appearance.collectAsStateWithLifecycle(initialValue = AppearanceSettings())
+            val settings by app.settings.appearance.collectAsStateWithLifecycle(initialValue = initial)
             val dark = when (settings.mode) {
                 ThemeMode.DARK -> true
                 ThemeMode.LIGHT -> false

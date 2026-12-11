@@ -14,17 +14,45 @@ class PaletteContrastTest {
         }
     }
 
-    @Test fun textIsReadableOnEveryStyleAndBackdrop() {
-        val fails = mutableListOf<String>()
-        for ((name, c, dark) in all()) for (style in GlassStyle.entries) for (b in backdrops(c)) {
-            val bg = ColorMath.over(glassTokens(style, c, dark).fill, b)
-            listOf("onSurface" to c.onSurface, "onSurfaceVariant" to c.onSurfaceVariant, "primary" to c.primary,
-                "onTime" to c.onTime, "slight" to c.slight, "late" to c.late).forEach { (k, fg) ->
-                val r = ColorMath.contrast(fg, bg)
-                if (r < 4.5) fails += "$name $style $k sobre ${Integer.toHexString(bg)}: ${"%.2f".format(r)}"
+    /** Lo que puede haber detrás de un texto: cada panel sobre cada fondo, con y sin reflejo, y el fondo solo. */
+    private fun behindText(c: PaletteColors, dark: Boolean): List<Int> {
+        val panels = GlassStyle.entries.flatMap { style ->
+            val t = glassTokens(style, c, dark)
+            backdrops(c).map { ColorMath.over(t.fill, it) }.flatMap { under ->
+                if (t.highlight) listOf(under, ColorMath.over(ColorMath.withAlpha(0xFFFFFFFF.toInt(), 0.18f), under)) else listOf(under)
             }
         }
-        assertTrue(fails.take(20).joinToString("\n"), fails.isEmpty())
+        return panels + backdrops(c)
+    }
+
+    @Test fun everyTextColourIsReadableOnPanelsHighlightsAndBareBackground() {
+        val fails = mutableListOf<String>()
+        for ((name, c, dark) in all()) for (bg in behindText(c, dark)) {
+            listOf("onSurface" to c.onSurface, "onSurfaceVariant" to c.onSurfaceVariant, "primary" to c.primary,
+                "secondary" to c.secondary, "tertiary" to c.tertiary,
+                "onTime" to c.onTime, "slight" to c.slight, "late" to c.late).forEach { (k, fg) ->
+                val r = ColorMath.contrast(fg, bg)
+                if (r < 4.5) fails += "$name $k sobre ${Integer.toHexString(bg)}: ${"%.2f".format(r)}"
+            }
+        }
+        assertTrue("${fails.size} fallos\n" + fails.take(20).joinToString("\n"), fails.isEmpty())
+    }
+
+    @Test fun textOnAccentsIsReadable() {
+        for ((name, c, _) in all()) for ((k, accent) in listOf("primary" to c.primary, "secondary" to c.secondary, "tertiary" to c.tertiary)) {
+            val on = ColorMath.onColor(accent)
+            val r = ColorMath.contrast(on, accent)
+            assertTrue("$name: texto sobre $k ${"%.2f".format(r)}", r >= 4.5)
+        }
+    }
+
+    @Test fun customLightnessChangesThePalette() {
+        for (h in listOf(0f, 60f, 120f, 200f, 280f)) {
+            val darkSeed = derivePalette(ColorMath.hsl(h, 0.75f, 0.35f))
+            val lightSeed = derivePalette(ColorMath.hsl(h, 0.75f, 0.65f))
+            assertTrue("tono $h, modo oscuro", darkSeed.dark.primary != lightSeed.dark.primary)
+            assertTrue("tono $h, modo claro", darkSeed.light.primary != lightSeed.light.primary)
+        }
     }
 
     @Test fun punctualityColoursAreDistinct() {
@@ -39,8 +67,10 @@ class PaletteContrastTest {
 
     @Test fun nightDarkKeepsTodaysColours() {
         val n = paletteFor(PaletteId.NIGHT, 0).dark
-        assertEquals(0xFFFF3D9A.toInt(), n.primary)
-        assertEquals(0xFF22D3EE.toInt(), n.secondary)
         assertEquals(0xFF0B0620.toInt(), n.bgBottom)
+        assertEquals(0xFF1A0B3D.toInt(), n.bgTop)
+        // Los acentos conservan su tono aunque se aclaren para leerse sobre el fondo.
+        assertEquals(ColorMath.hue(0xFFFF3D9A.toInt()), ColorMath.hue(n.primary), 1f)
+        assertEquals(ColorMath.hue(0xFF22D3EE.toInt()), ColorMath.hue(n.secondary), 1f)
     }
 }

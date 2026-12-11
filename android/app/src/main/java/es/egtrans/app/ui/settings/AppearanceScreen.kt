@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -50,7 +51,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.ui.common.DelayText
@@ -77,7 +77,7 @@ fun AppearanceSettings.summary(): String = "${mode.label} · ${style.label} · $
 fun AppearanceScreen(settings: SettingsStore, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val current by settings.appearance.collectAsState(initial = AppearanceSettings())
-    fun update(value: AppearanceSettings) = scope.launch { settings.setAppearance(value) }
+    fun update(change: (AppearanceSettings) -> AppearanceSettings) = scope.launch { settings.updateAppearance(change) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
@@ -97,9 +97,9 @@ fun AppearanceScreen(settings: SettingsStore, onBack: () -> Unit) {
                     ThemeMode.entries.forEachIndexed { i, m ->
                         SegmentedButton(
                             selected = current.mode == m,
-                            onClick = { update(current.copy(mode = m)) },
+                            onClick = { update { it.copy(mode = m) } },
                             shape = SegmentedButtonDefaults.itemShape(i, ThemeMode.entries.size),
-                        ) { Text(m.label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text(m.label, maxLines = 2, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium) }
                     }
                 }
             }
@@ -110,7 +110,7 @@ fun AppearanceScreen(settings: SettingsStore, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     GlassStyle.entries.forEach { s ->
-                        StyleOption(s, selected = current.style == s, onClick = { update(current.copy(style = s)) })
+                        StyleOption(s, selected = current.style == s, onClick = { update { it.copy(style = s) } })
                     }
                 }
             }
@@ -121,11 +121,11 @@ fun AppearanceScreen(settings: SettingsStore, onBack: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     PaletteId.entries.forEach { p ->
-                        PaletteOption(p, current.customSeed, selected = current.palette == p, onClick = { update(current.copy(palette = p)) })
+                        PaletteOption(p, current.customSeed, selected = current.palette == p, onClick = { update { it.copy(palette = p) } })
                     }
                 }
                 if (current.palette == PaletteId.CUSTOM) {
-                    CustomColorPicker(current.customSeed, onPick = { update(current.copy(customSeed = it)) })
+                    CustomColorPicker(current.customSeed, onPick = { seed -> update { it.copy(customSeed = seed) } })
                 }
             }
         }
@@ -171,6 +171,7 @@ private fun StyleOption(style: GlassStyle, selected: Boolean, onClick: () -> Uni
     Column(
         Modifier
             .sizeIn(minWidth = 84.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
             .border(if (selected) 2.dp else 1.dp, outline, RoundedCornerShape(16.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .padding(8.dp),
@@ -184,7 +185,7 @@ private fun StyleOption(style: GlassStyle, selected: Boolean, onClick: () -> Uni
                     .padding(8.dp)
                     .fillMaxSize()
                     .background(Color(tokens.fill), RoundedCornerShape(8.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.4f * tokens.borderAlpha), RoundedCornerShape(8.dp)),
+                    .border(1.dp, (if (dark) Color.White else MaterialTheme.colorScheme.onSurface).copy(alpha = 0.5f * tokens.borderAlpha), RoundedCornerShape(8.dp)),
             )
         }
         Text(style.label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
@@ -214,8 +215,8 @@ private fun PaletteOption(id: PaletteId, customSeed: Int, selected: Boolean, onC
     Column(
         Modifier
             .sizeIn(minWidth = 64.dp, minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .semantics { contentDescription = id.label }
             .padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -236,6 +237,12 @@ private fun PaletteOption(id: PaletteId, customSeed: Int, selected: Boolean, onC
 
 private const val SATURATION = 0.75f
 
+/** Nombre de cada uno de los 12 tonos (cada 30°), para el lector de pantalla. */
+private val HUE_NAMES = listOf(
+    "Rojo", "Naranja", "Amarillo", "Lima", "Verde", "Verde esmeralda",
+    "Turquesa", "Azul celeste", "Azul", "Añil", "Violeta", "Rosa",
+)
+
 /** 12 tonos (cada 30°) y un deslizador de luminosidad para la paleta personalizada. */
 @Composable
 private fun CustomColorPicker(seed: Int, onPick: (Int) -> Unit) {
@@ -253,7 +260,7 @@ private fun CustomColorPicker(seed: Int, onPick: (Int) -> Unit) {
                     Modifier
                         .size(48.dp)
                         .selectable(selected = selected, onClick = { onPick(color) }, role = Role.RadioButton)
-                        .semantics { contentDescription = "Tono ${hue}°" }
+                        .semantics { contentDescription = HUE_NAMES[i] }
                         .border(if (selected) 3.dp else 0.dp, if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
                         .padding(6.dp)
                         .background(Color(color), CircleShape),

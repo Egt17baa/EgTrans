@@ -15,7 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -42,19 +42,16 @@ private fun borderBrush(t: GlassTokens): Brush {
     }
 }
 
-/** Reflejo del estilo «Cristal»: una luz diagonal en la mitad superior. */
+/** Reflejo del estilo «Cristal»: una luz diagonal en la mitad superior, detrás del contenido. */
 private val Highlight = Brush.linearGradient(
-    0f to Color.White.copy(alpha = 0.18f),
+    0f to Color.White.copy(alpha = HIGHLIGHT_ALPHA),
     0.5f to Color.White.copy(alpha = 0f),
     start = Offset.Zero,
     end = Offset(600f, 600f),
 )
 
 private fun Modifier.highlight(on: Boolean): Modifier =
-    if (!on) this else drawWithContent {
-        drawContent()
-        drawRect(Highlight)
-    }
+    if (!on) this else drawBehind { drawRect(Highlight) }
 
 /** Panel sin desenfoque (barato para listas largas): relleno y borde del estilo activo. */
 @Composable

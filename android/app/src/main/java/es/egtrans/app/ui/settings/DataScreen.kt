@@ -61,7 +61,9 @@ import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.coreVersion
 import es.egtrans.app.ui.theme.GlassCard
 import es.egtrans.app.ui.theme.AppearanceSettings
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.foundation.layout.heightIn
@@ -99,8 +101,8 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassCard(
                 Modifier
-                    .clickable(onClickLabel = "Cambiar la apariencia", onClick = onOpenAppearance)
-                    .semantics(mergeDescendants = true) {},
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClickLabel = "Cambiar la apariencia", role = Role.Button, onClick = onOpenAppearance),
             ) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Palette, contentDescription = null)

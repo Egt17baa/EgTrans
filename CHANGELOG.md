@@ -9,14 +9,19 @@
     transparente.
   - **Paleta:** Noche (la de siempre), Océano, Bosque, Atardecer o una
     personalizada a partir del color que elijas.
-  - Todas las combinaciones cumplen el contraste WCAG AA (4,5:1) en el texto y
-    en los colores de puntualidad.
+  - Todas las combinaciones cumplen el contraste WCAG AA (4,5:1) en todos los
+    colores de texto, sobre los paneles, sobre el fondo sin panel y bajo el
+    reflejo de «Cristal»; el texto de los botones elige blanco o negro según
+    su fondo.
 
 ### Cambios
 - **Android 14 o superior.** Los móviles con Android 8 a 13 pueden seguir
   usando la v0.2.1.
-- Las luces del fondo oscuro son algo más tenues para que el texto se lea
-  bien sobre los paneles.
+- Por defecto la app sigue el modo claro u oscuro del sistema: si tienes el
+  móvil en modo claro, la verás en claro. Para volver al aspecto de antes,
+  elige «Oscuro» en Apariencia.
+- Las luces del fondo oscuro son algo más tenues y los colores de acento algo
+  más claros, para que el texto se lea bien.
 
 ## v0.2.1 — 11/12/2026
 

@@ -56,6 +56,13 @@ object ColorMath {
         return floatArrayOf(h % 360f, s, l)
     }
 
+    /** Color del texto sobre `bg`. */
+    fun onColor(bg: Int): Int {
+        val white = 0xFFFFFFFF.toInt()
+        val black = 0xFF000000.toInt()
+        return if (contrast(white, bg) >= contrast(black, bg)) white else black
+    }
+
     fun hsl(h: Float, s: Float, l: Float): Int {
         val hh = ((h % 360f) + 360f) % 360f
         val ss = s.coerceIn(0f, 1f)

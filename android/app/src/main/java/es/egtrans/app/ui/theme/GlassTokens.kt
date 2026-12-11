@@ -27,3 +27,21 @@ fun glassTokens(style: GlassStyle, colors: PaletteColors, dark: Boolean): GlassT
 /** Fondos posibles detrás de un panel: los dos extremos del degradado y cada luz a su máximo. */
 fun backdrops(colors: PaletteColors): List<Int> =
     listOf(colors.bgTop, colors.bgBottom) + colors.glows.map { (c, a) -> ColorMath.over(ColorMath.withAlpha(c, a), colors.bgBottom) }
+
+/** Opacidad del reflejo blanco del estilo «Cristal». */
+const val HIGHLIGHT_ALPHA = 0.18f
+
+/**
+ * Todo lo que puede quedar detrás de un texto: cada panel de cada estilo sobre cada
+ * zona del fondo (con el reflejo de «Cristal» si lo lleva) y el fondo sin panel.
+ */
+fun textBackgrounds(colors: PaletteColors, dark: Boolean): List<Int> {
+    val bare = backdrops(colors)
+    val panels = GlassStyle.entries.flatMap { style ->
+        val t = glassTokens(style, colors, dark)
+        bare.map { ColorMath.over(t.fill, it) }.flatMap { under ->
+            if (t.highlight) listOf(under, ColorMath.over(ColorMath.withAlpha(0xFFFFFFFF.toInt(), HIGHLIGHT_ALPHA), under)) else listOf(under)
+        }
+    }
+    return panels + bare
+}

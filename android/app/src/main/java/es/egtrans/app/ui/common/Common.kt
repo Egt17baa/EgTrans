@@ -26,7 +26,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import es.egtrans.app.ui.theme.ColorMath
 import es.egtrans.app.ui.theme.Punctuality
+import androidx.compose.ui.graphics.toArgb
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -74,7 +76,7 @@ fun modeName(mode: TransportMode): String = when (mode) {
 @Composable
 fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifier = Modifier, small: Boolean = false) {
     val bg = parseColor(color, MaterialTheme.colorScheme.primary)
-    val fg = parseColor(textColor, if (bg.luminance() > 0.6f) Color.Black else Color.White)
+    val fg = parseColor(textColor, Color(ColorMath.onColor(bg.toArgb())))
     Box(
         modifier
             .widthIn(min = if (small) 26.dp else 40.dp)
@@ -93,7 +95,6 @@ fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifi
     }
 }
 
-private fun Color.luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 /** Retraso en texto y color, accesible sin depender solo del color. */
 @Composable
