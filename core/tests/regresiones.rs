@@ -252,3 +252,45 @@ fn same_train_published_twice_is_shown_once() {
     assert_eq!(deps.len(), 1, "{deps:?}");
     assert_eq!(deps[0].train_number.as_deref(), Some("4154"));
 }
+
+/// EMT Madrid: cada autobús es un viaje con su hora real y `frequencies.txt`
+/// solo describe el intervalo de la franja. No se deben inventar autobuses.
+#[test]
+fn informative_frequencies_do_not_multiply_buses() {
+    let (_d, conn) = import(
+        "emt-madrid",
+        &[
+            AGENCY,
+            EVERY_DAY,
+            (
+                "stops.txt",
+                "stop_id,stop_name,stop_lat,stop_lon\n1,Moncloa,40.43,-3.71\n2,Aravaca,40.45,-3.78\n",
+            ),
+            (
+                "routes.txt",
+                "route_id,route_short_name,route_long_name,route_type\n161,161,Moncloa - Aravaca,3\n",
+            ),
+            (
+                "trips.txt",
+                "route_id,service_id,trip_id,trip_headsign\n\
+                 161,S,a,Aravaca\n161,S,b,Aravaca\n161,S,c,Aravaca\n",
+            ),
+            (
+                "stop_times.txt",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+                 a,08:01:00,08:01:00,1,1\na,08:30:00,08:30:00,2,2\n\
+                 b,08:08:00,08:08:00,1,1\nb,08:37:00,08:37:00,2,2\n\
+                 c,08:15:00,08:15:00,1,1\nc,08:44:00,08:44:00,2,2\n",
+            ),
+            (
+                "frequencies.txt",
+                "trip_id,start_time,end_time,headway_secs\n\
+                 a,8:00:00,8:59:59,420\nb,8:00:00,8:59:59,420\nc,8:00:00,8:59:59,420\n",
+            ),
+        ],
+    );
+    let now = local_epoch(friday(), 8, 0);
+    let deps = queries::departures(&conn, "emt-madrid", "1", now, 50, 3600, None).unwrap();
+    let times: Vec<i64> = deps.iter().map(|d| (d.scheduled - now) / 60).collect();
+    assert_eq!(times, vec![1, 8, 15]);
+}

@@ -439,6 +439,8 @@ pub fn import_zip<R: Read + Seek>(
         }
     }
 
+    drop_informative_frequencies(&tx, feed)?;
+
     tx.execute(
         "INSERT OR REPLACE INTO feeds(feed, imported_at, window_start, window_end, approx_calendar) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx],
@@ -447,6 +449,31 @@ pub fn import_zip<R: Read + Seek>(
     crate::db::build_stop_routes(&tx, feed)?;
     tx.commit()?;
     Ok(stats)
+}
+
+/// Algunos feeds (EMT Madrid) publican cada autobús como un viaje con su hora
+/// real y además una fila de `frequencies.txt` que solo describe el intervalo
+/// de esa franja. Si se trataran como plantillas saldrían decenas de autobuses
+/// inexistentes. Se reconocen porque varios viajes del mismo recorrido comparten
+/// la misma franja y cada uno empieza dentro de ella; en ese caso se usan las
+/// horas de `stop_times` y se descartan las frecuencias del feed.
+fn drop_informative_frequencies(conn: &Connection, feed: &str) -> Result<()> {
+    let (total, informative): (i64, i64) = conn.query_row(
+        "WITH f AS (
+           SELECT f.start, f.end, t.route_id, t.service_id, COALESCE(t.headsign, '') AS hs,
+                  (SELECT MIN(s.dep) FROM stop_times s WHERE s.feed = f.feed AND s.trip_id = f.trip_id) AS d0
+           FROM frequencies f JOIN trips t ON t.feed = f.feed AND t.trip_id = f.trip_id
+           WHERE f.feed = ?1),
+         g AS (SELECT route_id, service_id, hs, start, end, COUNT(*) AS n FROM f GROUP BY 1, 2, 3, 4, 5)
+         SELECT COUNT(*), COALESCE(SUM(g.n > 1 AND f.d0 BETWEEN f.start AND f.end), 0)
+         FROM f JOIN g USING (route_id, service_id, hs, start, end)",
+        params![feed],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if total > 0 && informative * 2 > total {
+        conn.execute("DELETE FROM frequencies WHERE feed = ?1", params![feed])?;
+    }
+    Ok(())
 }
 
 struct CountingReader<R> {

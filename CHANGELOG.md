@@ -16,6 +16,9 @@
 - **Trenes de Renfe repetidos**: algunos AVE, AVLO e Intercity aparecían dos
   veces en estaciones intermedias (p. ej. Ourense) porque Renfe publica el
   mismo tren dos veces.
+- **Autobuses de EMT multiplicados**: EMT publica cada autobús con su hora real
+  y además el intervalo de la franja; la app tomaba ese intervalo como plantilla
+  e inventaba autobuses (varios por minuto). Ahora se usan las horas reales.
 
 ## v0.2.0 — 11/12/2026
 
