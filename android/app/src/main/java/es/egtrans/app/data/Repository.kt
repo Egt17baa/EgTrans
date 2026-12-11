@@ -1,5 +1,7 @@
 package es.egtrans.app.data
 
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -10,6 +12,8 @@ import uniffi.egtrans_core.Departure
 import uniffi.egtrans_core.EgTrans
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.ImportStats
+import uniffi.egtrans_core.LineDetails
+import uniffi.egtrans_core.LineInfo
 import uniffi.egtrans_core.LiveTrain
 import uniffi.egtrans_core.RailNetwork
 import uniffi.egtrans_core.ServiceAlert
@@ -20,7 +24,8 @@ import uniffi.egtrans_core.TripDetails
 /** Puente entre la interfaz y el núcleo Rust: todo se ejecuta fuera del hilo principal. */
 class Repository(dataDir: String, private val settings: SettingsStore) {
     private val io: CoroutineDispatcher = Dispatchers.IO
-    private val core: EgTrans by lazy { EgTrans(dataDir) }
+    // Se crea en el primer uso, siempre desde un hilo de E/S.
+    private val core: EgTrans by lazy { EgTrans.withSystemRoots(dataDir, systemCaCertificates()) }
 
     suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
 
@@ -49,6 +54,10 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun departures(feedId: String, stopId: String): List<Departure> =
         withContext(io) { core.departures(feedId, stopId, 40u, 180u) }
 
+    suspend fun lines(feedId: String): List<LineInfo> = withContext(io) { core.lines(feedId) }
+
+    suspend fun lineDetails(feedId: String, lineId: String): LineDetails = withContext(io) { core.lineDetails(feedId, lineId) }
+
     suspend fun trip(feedId: String, tripId: String, serviceDate: Long?): TripDetails =
         withContext(io) { core.tripDetails(feedId, tripId, serviceDate) }
 
@@ -61,7 +70,23 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
 
     suspend fun checkEmt() = withContext(io) { core.emtCheckCredentials(settings.emtCredentials()) }
+
+    /** Olvida la sesión de la EMT (al borrar o cambiar las credenciales). */
+    suspend fun emtLogout() = withContext(io) { core.emtLogout() }
 }
+
+/**
+ * Autoridades de certificación del sistema (no las instaladas por el usuario,
+ * igual que la configuración de red por defecto de Android 7+). Así el núcleo
+ * sigue las CA que Android añade o retira en sus actualizaciones. Si no se
+ * pueden leer, el núcleo usa las raíces de Mozilla que lleva dentro.
+ */
+private fun systemCaCertificates(): List<ByteArray> = runCatching {
+    val ks = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+    ks.aliases().toList()
+        .filter { it.startsWith("system:") }
+        .mapNotNull { (ks.getCertificate(it) as? X509Certificate)?.encoded }
+}.getOrDefault(emptyList())
 
 /** Mensaje legible para el usuario. */
 fun Throwable.userMessage(): String = when (this) {
@@ -70,5 +95,6 @@ fun Throwable.userMessage(): String = when (this) {
     is CoreException.NotFound -> "No encontrado: $msg"
     is CoreException.Data -> "Datos no válidos: $msg"
     is CoreException.Storage -> "Error de almacenamiento: $msg"
+    is SecretStorageException -> "No se ha podido cifrar el dato con el almacén seguro del móvil, así que no se ha guardado. Inténtalo de nuevo."
     else -> message ?: toString()
 }

@@ -8,9 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use rusqlite::{Connection, params};
+use zeroize::Zeroizing;
 
 use crate::catalog::{self, FeedInfo, RealtimeKind};
-use crate::emt::{self, BusArrival, EmtCredentials};
+use crate::emt::{self, BusArrival, EmtCredentials, TokenCache};
 use crate::error::{CoreError, Result};
 use crate::http::Http;
 use crate::import::{self, ImportStats};
@@ -34,7 +35,7 @@ pub struct EgTrans {
     conn: Mutex<Connection>,
     http: Http,
     rt: Mutex<HashMap<RailNetwork, RtSnapshot>>,
-    emt_token: Mutex<Option<(String, i64)>>,
+    emt_token: Mutex<TokenCache>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -123,15 +124,22 @@ impl EgTrans {
     /// `data_dir`: carpeta privada de la app (`Context.filesDir`).
     #[uniffi::constructor]
     pub fn new(data_dir: String) -> Result<Arc<Self>> {
+        Self::with_system_roots(data_dir, Vec::new())
+    }
+
+    /// Como `new`, pero confiando en las CA del sistema (certificados DER),
+    /// para seguir las altas y bajas de autoridades que haga Android.
+    #[uniffi::constructor]
+    pub fn with_system_roots(data_dir: String, system_roots: Vec<Vec<u8>>) -> Result<Arc<Self>> {
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir)?;
         let conn = crate::db::open(&data_dir.join("egtrans.sqlite"))?;
         Ok(Arc::new(Self {
             data_dir,
             conn: Mutex::new(conn),
-            http: Http::new(),
+            http: Http::with_roots(system_roots),
             rt: Mutex::new(HashMap::new()),
-            emt_token: Mutex::new(None),
+            emt_token: Mutex::new(TokenCache::default()),
         }))
     }
 
@@ -245,6 +253,20 @@ impl EgTrans {
         queries::get_stop(&lock(&self.conn), &feed_id, &stop_id)
     }
 
+    /// Líneas de una red (feed), ordenadas por sección y número.
+    pub fn lines(&self, feed_id: String) -> Result<Vec<crate::lines::LineInfo>> {
+        crate::lines::lines(&lock(&self.conn), &feed_id)
+    }
+
+    /// Paradas en orden de cada sentido de una línea, con transbordos.
+    pub fn line_details(
+        &self,
+        feed_id: String,
+        line_id: String,
+    ) -> Result<crate::lines::LineDetails> {
+        crate::lines::line_details(&lock(&self.conn), &feed_id, &line_id)
+    }
+
     /// Próximas salidas de una parada, con retrasos de Renfe si los hay.
     pub fn departures(
         &self,
@@ -308,6 +330,7 @@ impl EgTrans {
         credentials: EmtCredentials,
         stop_code: String,
     ) -> Result<Vec<BusArrival>> {
+        let credentials = Zeroizing::new(credentials);
         let stop_code: String = stop_code.chars().filter(char::is_ascii_digit).collect();
         if stop_code.is_empty() {
             return Err(CoreError::data("código de parada EMT no válido"));
@@ -332,7 +355,13 @@ impl EgTrans {
 
     /// Comprueba las credenciales de MobilityLabs.
     pub fn emt_check_credentials(&self, credentials: EmtCredentials) -> Result<()> {
+        let credentials = Zeroizing::new(credentials);
         self.emt_token(&credentials, true).map(|_| ())
+    }
+
+    /// Olvida el token de la EMT (al borrar o cambiar las credenciales).
+    pub fn emt_logout(&self) {
+        lock(&self.emt_token).clear();
     }
 
     /// Para que la interfaz sepa si un feed tiene tiempo real.
@@ -346,20 +375,21 @@ impl EgTrans {
 impl EgTrans {
     fn emt_token(&self, c: &EmtCredentials, force: bool) -> Result<String> {
         let t = now();
+        let headers = emt::login_headers(c)?;
+        let owner = emt::fingerprint(&headers);
         if !force {
-            if let Some((tok, exp)) = lock(&self.emt_token).as_ref() {
-                if *exp > t + 60 {
-                    return Ok(tok.clone());
-                }
+            if let Some(tok) = lock(&self.emt_token).get(&owner, t) {
+                return Ok(tok);
             }
         }
-        let headers = emt::login_headers(c)?;
         let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let v = self
             .http
-            .get_json(&format!("{}/v2/mobilitylabs/user/login/", emt::BASE), &h)?;
-        let (tok, ttl) = emt::parse_login(&v)?;
-        *lock(&self.emt_token) = Some((tok.clone(), t + ttl));
+            .get_json(&format!("{}/v2/mobilitylabs/user/login/", emt::BASE), &h);
+        let mut cache = lock(&self.emt_token);
+        cache.clear();
+        let (tok, ttl) = emt::parse_login(&v?)?;
+        cache.put(owner, tok.clone(), ttl, t);
         Ok(tok)
     }
 }

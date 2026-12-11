@@ -12,13 +12,13 @@ use crate::realtime::{RtSnapshot, VehicleRt, platform_from_label};
 use crate::text::normalize;
 use crate::timeutil::{add_days, date_to_int, int_to_date, local_date, service_day_base};
 
-fn feed_mode(feed: &str) -> TransportMode {
+pub(crate) fn feed_mode(feed: &str) -> TransportMode {
     catalog::find(feed)
         .map(|f| f.mode)
         .unwrap_or(TransportMode::BusUrbano)
 }
 
-fn placeholders(n: usize, first: usize) -> String {
+pub(crate) fn placeholders(n: usize, first: usize) -> String {
     (0..n)
         .map(|i| format!("?{}", first + i))
         .collect::<Vec<_>>()
@@ -78,7 +78,7 @@ fn lines_at(conn: &Connection, feed: &str, stop_id: &str) -> Result<Vec<String>>
     Ok(lines)
 }
 
-fn natural_key(s: &str) -> (String, u64, String) {
+pub(crate) fn natural_key(s: &str) -> (String, u64, String) {
     let prefix: String = s.chars().take_while(|c| !c.is_ascii_digit()).collect();
     let rest = &s[prefix.len()..];
     let num: String = rest.chars().take_while(char::is_ascii_digit).collect();

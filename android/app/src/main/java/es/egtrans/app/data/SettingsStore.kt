@@ -9,6 +9,11 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import uniffi.egtrans_core.EmtCredentials
 
 private val Context.dataStore by preferencesDataStore(name = "ajustes")
@@ -22,28 +27,47 @@ data class FavoriteStop(val feedId: String, val stopId: String, val name: String
     }
 }
 
+/** Secretos que la app guarda cifrados (nombre de campo = AAD del cifrado). */
+enum class Secret(val field: String, internal val key: Preferences.Key<String>, internal val legacyKey: Preferences.Key<String>) {
+    EMT_PASSWORD("emt_password", stringPreferencesKey("emt_password_v2"), stringPreferencesKey("emt_password_enc")),
+    EMT_PASS_KEY("emt_pass_key", stringPreferencesKey("emt_pass_key_v2"), stringPreferencesKey("emt_pass_key_enc")),
+    NAP_KEY("nap_key", stringPreferencesKey("nap_key_v2"), stringPreferencesKey("nap_key_enc")),
+}
+
 class SettingsStore(private val context: Context) {
     private object K {
         val emtEmail = stringPreferencesKey("emt_email")
-        val emtPassword = stringPreferencesKey("emt_password_enc")
         val emtClientId = stringPreferencesKey("emt_client_id")
-        val emtPassKey = stringPreferencesKey("emt_pass_key_enc")
-        val napKey = stringPreferencesKey("nap_key_enc")
         val favorites = stringSetPreferencesKey("favoritos")
         val daysAhead = intPreferencesKey("dias_horarios")
+
+        /** Secretos guardados que no se han podido descifrar y hay que volver a pedir. */
+        val unreadable = stringSetPreferencesKey("secretos_ilegibles")
     }
 
-    val favorites: Flow<List<FavoriteStop>> = context.dataStore.data.map { p ->
+    private val migration = Mutex()
+
+    @Volatile private var migrated = false
+
+    private val data get() = context.dataStore.data.onStart { ensureMigrated() }
+
+    val favorites: Flow<List<FavoriteStop>> = data.map { p ->
         p[K.favorites].orEmpty().mapNotNull(FavoriteStop::decode).sortedBy { it.name }
     }
 
-    val emtEmail: Flow<String> = context.dataStore.data.map { it[K.emtEmail].orEmpty() }
-    val hasEmtCredentials: Flow<Boolean> = context.dataStore.data.map {
-        (!it[K.emtEmail].isNullOrBlank() && it[K.emtPassword] != null) ||
-            (!it[K.emtClientId].isNullOrBlank() && it[K.emtPassKey] != null)
+    val emtEmail: Flow<String> = data.map { it[K.emtEmail].orEmpty() }
+    val emtClientId: Flow<String> = data.map { it[K.emtClientId].orEmpty() }
+    val hasEmtCredentials: Flow<Boolean> = data.map {
+        (!it[K.emtEmail].isNullOrBlank() && it[Secret.EMT_PASSWORD.key] != null) ||
+            (!it[K.emtClientId].isNullOrBlank() && it[Secret.EMT_PASS_KEY.key] != null)
     }
-    val hasNapKey: Flow<Boolean> = context.dataStore.data.map { it[K.napKey] != null }
-    val daysAhead: Flow<Int> = context.dataStore.data.map { it[K.daysAhead] ?: 3 }
+    val hasNapKey: Flow<Boolean> = data.map { it[Secret.NAP_KEY.key] != null }
+    val daysAhead: Flow<Int> = data.map { it[K.daysAhead] ?: 3 }
+
+    /** Secretos que hay que volver a introducir (clave perdida o dato dañado). */
+    val unreadableSecrets: Flow<Set<Secret>> = data.map { p ->
+        p[K.unreadable].orEmpty().mapNotNull { f -> Secret.entries.firstOrNull { it.field == f } }.toSet()
+    }
 
     suspend fun toggleFavorite(f: FavoriteStop) {
         context.dataStore.edit { p ->
@@ -53,19 +77,31 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    /**
+     * Guarda las credenciales de la EMT. Un campo secreto vacío conserva el valor
+     * guardado. Lanza [SecretStorageException] si no se puede cifrar: entonces no
+     * se guarda nada.
+     */
     suspend fun saveEmt(email: String, password: String, clientId: String, passKey: String) {
+        ensureMigrated()
+        // Se cifra antes de abrir la transacción: si falla, no se escribe nada.
+        val encPassword = password.takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.EMT_PASSWORD.field, it) }
+        val encPassKey = passKey.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.EMT_PASS_KEY.field, it) }
         context.dataStore.edit { p ->
             setOrRemove(p, K.emtEmail, email.trim())
             setOrRemove(p, K.emtClientId, clientId.trim())
-            if (password.isNotEmpty()) p[K.emtPassword] = SecretBox.encrypt(password)
-            if (passKey.isNotEmpty()) p[K.emtPassKey] = SecretBox.encrypt(passKey.trim())
-            if (email.isBlank()) p.remove(K.emtPassword)
-            if (clientId.isBlank()) p.remove(K.emtPassKey)
+            encPassword?.let { store(p, Secret.EMT_PASSWORD, it) }
+            encPassKey?.let { store(p, Secret.EMT_PASS_KEY, it) }
+            if (email.isBlank()) remove(p, Secret.EMT_PASSWORD)
+            if (clientId.isBlank()) remove(p, Secret.EMT_PASS_KEY)
         }
     }
 
+    /** Guarda (o borra, si está vacía) la clave del NAP. Lanza [SecretStorageException]. */
     suspend fun saveNapKey(key: String) {
-        context.dataStore.edit { p -> if (key.isBlank()) p.remove(K.napKey) else p[K.napKey] = SecretBox.encrypt(key.trim()) }
+        ensureMigrated()
+        val enc = key.trim().takeIf { it.isNotEmpty() }?.let { SecretBox.current.encrypt(Secret.NAP_KEY.field, it) }
+        context.dataStore.edit { p -> if (enc == null) remove(p, Secret.NAP_KEY) else store(p, Secret.NAP_KEY, enc) }
     }
 
     suspend fun setDaysAhead(days: Int) {
@@ -73,22 +109,77 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun emtCredentials(): EmtCredentials {
-        val p = context.dataStore.data.first()
+        val p = data.first()
         return EmtCredentials(
             email = p[K.emtEmail],
-            password = p[K.emtPassword]?.let(SecretBox::decrypt),
+            password = open(Secret.EMT_PASSWORD),
             clientId = p[K.emtClientId],
-            passKey = p[K.emtPassKey]?.let(SecretBox::decrypt),
+            passKey = open(Secret.EMT_PASS_KEY),
         )
     }
 
-    suspend fun napKey(): String? = context.dataStore.data.first()[K.napKey]?.let(SecretBox::decrypt)
+    suspend fun napKey(): String? = open(Secret.NAP_KEY)
 
-    private fun setOrRemove(
-        p: androidx.datastore.preferences.core.MutablePreferences,
-        key: androidx.datastore.preferences.core.Preferences.Key<String>,
-        v: String,
-    ) {
+    /** Descifra un secreto. Si no se puede, lo borra y lo marca para pedirlo de nuevo. */
+    private suspend fun open(secret: Secret): String? {
+        val enc = data.first()[secret.key] ?: return null
+        return when (val o = SecretBox.current.decrypt(secret.field, enc)) {
+            is Opened.Ok -> o.value
+            is Opened.Unreadable -> {
+                context.dataStore.edit { p ->
+                    if (p[secret.key] == enc) {
+                        p.remove(secret.key)
+                        p[K.unreadable] = p[K.unreadable].orEmpty() + secret.field
+                    }
+                }
+                null
+            }
+        }
+    }
+
+    /**
+     * Pasa los secretos del formato v1 (clave `egtrans_secrets_v1`, sin AAD) al
+     * v2 y, cuando ya no queda ninguno, borra la clave antigua del Keystore.
+     */
+    private suspend fun ensureMigrated() {
+        if (migrated) return
+        migration.withLock {
+            if (migrated) return
+            val p = context.dataStore.data.first()
+            val pending = Secret.entries.mapNotNull { s -> p[s.legacyKey]?.let { s to it } }
+            if (pending.isNotEmpty()) {
+                // Cifrado fuera de la transacción. null = no se pudo leer; fallo al
+                // cifrar = se deja el dato antiguo para reintentar en otro arranque.
+                val results = pending.mapNotNull { (s, old) ->
+                    when (val o = SecretBox.legacy.decryptLegacy(old)) {
+                        is Opened.Ok -> runCatching { SecretBox.current.encrypt(s.field, o.value) }.getOrNull()?.let { s to it }
+                        is Opened.Unreadable -> s to null
+                    }
+                }
+                context.dataStore.edit { e ->
+                    for ((s, enc) in results) {
+                        e.remove(s.legacyKey)
+                        if (enc != null) e[s.key] = enc else e[K.unreadable] = e[K.unreadable].orEmpty() + s.field
+                    }
+                }
+            }
+            val left = context.dataStore.data.first().let { q -> Secret.entries.any { q[it.legacyKey] != null } }
+            if (!left) SecretBox.deleteLegacyKey()
+            migrated = true
+        }
+    }
+
+    private fun store(p: MutablePreferences, s: Secret, enc: String) {
+        p[s.key] = enc
+        p[K.unreadable] = p[K.unreadable].orEmpty() - s.field
+    }
+
+    private fun remove(p: MutablePreferences, s: Secret) {
+        p.remove(s.key)
+        p[K.unreadable] = p[K.unreadable].orEmpty() - s.field
+    }
+
+    private fun setOrRemove(p: MutablePreferences, key: Preferences.Key<String>, v: String) {
         if (v.isEmpty()) p.remove(key) else p[key] = v
     }
 }

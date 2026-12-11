@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 import uniffi.egtrans_core.LiveTrain
 import uniffi.egtrans_core.RailNetwork
 import uniffi.egtrans_core.ServiceAlert
+import es.egtrans.app.ui.theme.glassRow
 
 private const val REFRESH_MS = 20_000L
 
@@ -134,7 +135,7 @@ fun LiveScreen(repo: Repository, onOpenTrip: (String, String) -> Unit, onGoToDat
                         "Descarga los horarios en «Datos» para ver origen, destino y recorrido.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.clickable(onClick = onGoToData).padding(16.dp, 4.dp),
+                        modifier = Modifier.glassRow().clickable(onClick = onGoToData).padding(16.dp, 4.dp),
                     )
                 }
                 PullToRefreshBox(isRefreshing = loading, onRefresh = { scope.launch { load(force = true) } }) {
@@ -167,7 +168,7 @@ private fun statusText(t: LiveTrain): String {
 @Composable
 private fun TrainRow(t: LiveTrain, onClick: () -> Unit) {
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.glassRow().clickable(onClick = onClick),
         leadingContent = { LineBadge(t.line, t.color, t.textColor) },
         headlineContent = {
             Text(
@@ -184,7 +185,6 @@ private fun TrainRow(t: LiveTrain, onClick: () -> Unit) {
         },
         trailingContent = { DelayText(t.delaySecs) },
     )
-    HorizontalDivider()
 }
 
 @Composable
@@ -196,6 +196,7 @@ private fun AlertList(alerts: List<ServiceAlert>) {
     LazyColumn(Modifier.fillMaxSize()) {
         items(alerts, key = { it.id }) { a ->
             ListItem(
+                modifier = Modifier.glassRow(),
                 leadingContent = { Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error) },
                 headlineContent = { Text(a.header ?: a.description ?: "Aviso") },
                 supportingContent = {
@@ -205,7 +206,6 @@ private fun AlertList(alerts: List<ServiceAlert>) {
                     }
                 },
             )
-            HorizontalDivider()
         }
     }
 }

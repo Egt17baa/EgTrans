@@ -13,9 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +51,8 @@ import kotlinx.coroutines.launch
 import uniffi.egtrans_core.BusArrival
 import uniffi.egtrans_core.Departure
 import uniffi.egtrans_core.StopInfo
+import es.egtrans.app.ui.theme.glassRow
+import es.egtrans.app.ui.theme.GlassCard
 
 private const val REFRESH_MS = 30_000L
 
@@ -149,7 +149,7 @@ fun StopScreen(
 
 @Composable
 private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Boolean, now: Long) {
-    Card(Modifier.fillMaxWidth().padding(12.dp)) {
+    GlassCard(Modifier.padding(12.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Llegadas en tiempo real (EMT)", style = MaterialTheme.typography.titleSmall)
             Text("Powered by EMT de Madrid", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -183,7 +183,7 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
 private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
     val best = d.estimated ?: d.scheduled
     ListItem(
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.glassRow().clickable(onClick = onClick),
         leadingContent = { LineBadge(d.line, d.color, d.textColor) },
         headlineContent = { Text(d.headsign.ifBlank { d.lineName ?: "" }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
@@ -210,7 +210,6 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
             }
         },
     )
-    HorizontalDivider()
 }
 
 /** Atribución exigida por cada fuente de datos (ver DATA_SOURCES.md). */

@@ -1,0 +1,103 @@
+name: Release
+
+# APK firmada con la clave propia. Se lanza al publicar una etiqueta v* (por
+# ejemplo v0.2.0) o a mano desde la pestaña Actions sobre la rama main.
+#
+# Seguridad de la clave de firma:
+# - El job «compilar» ejecuta el código del proyecto y sus dependencias, y NO
+#   tiene acceso a ningún secreto: genera una APK sin firmar.
+# - El job «firmar» es el único que usa el environment «release». No descarga
+#   el código del repositorio ni ejecuta Gradle ni cargo: solo alinea y firma
+#   la APK con las herramientas oficiales del SDK y borra la clave al acabar.
+# - En GitHub, el environment «release» debe limitarse a la rama main y a las
+#   etiquetas v* (Settings → Environments → release → Deployment branches and tags).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    name: Compilar APK sin firmar
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/wrapper-validation@9de80aa3c95575db3e2f0b073e31fbed0151b9b6 # v6.5.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: "platform-tools platforms;android-37.1 ndk;27.2.12479018"
+      - name: Usar el NDK fijado por el proyecto
+        run: echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      # Sin caché de Rust: la release se compila siempre desde cero.
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - name: Compilar
+        working-directory: android
+        run: ./gradlew --no-configuration-cache :app:testDebugUnitTest :app:assembleRelease
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-sin-firmar
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  firmar:
+    name: Firmar APK
+    needs: compilar
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-sin-firmar
+          path: entrada
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          packages: "build-tools;36.0.0"
+      - name: Alinear y firmar
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Faltan los secretos de firma en el environment «release»."
+            exit 1
+          fi
+          BT="$ANDROID_HOME/build-tools/36.0.0"
+          KS="$RUNNER_TEMP/egtrans-release.jks"
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS"
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          mkdir -p salida
+          OUT="salida/egtrans-$VERSION.apk"
+          # Bibliotecas nativas alineadas a 16 KB (Android 15+).
+          "$BT/zipalign" -P 16 -f 4 entrada/app-release-unsigned.apk "$RUNNER_TEMP/alineada.apk"
+          "$BT/apksigner" sign --ks "$KS" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --out "$OUT" "$RUNNER_TEMP/alineada.apk"
+          "$BT/apksigner" verify --print-certs "$OUT" | grep -v "^WARNING"
+          sha256sum "$OUT" | tee "$OUT.sha256"
+      - name: Borrar la clave
+        if: always()
+        run: rm -f "$RUNNER_TEMP/egtrans-release.jks" "$RUNNER_TEMP/alineada.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egtrans-apk-firmada
+          path: salida/
+          if-no-files-found: error

@@ -18,6 +18,7 @@ Componentes destacados:
 - Base de datos de zonas horarias IANA (vía jiff) — dominio público.
 - MapLibre Native para Android — BSD-2-Clause.
 - JNA — Apache-2.0 (licencia elegida de entre Apache-2.0 / LGPL-2.1+).
+- Haze (Chris Banes) — Apache-2.0. Efecto de cristal esmerilado.
 - AndroidX y Jetpack Compose — Apache-2.0.
 
 Datos: EgTrans no distribuye datos de transporte. Cada dispositivo los

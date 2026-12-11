@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import es.egtrans.app.ui.theme.Punctuality
 import es.egtrans.app.data.Repository
 import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.DelayText
@@ -141,7 +142,7 @@ private fun StopTimelineRow(s: TripStop, color: Color, first: Boolean, last: Boo
                 StopStatus.AT_STOP, StopStatus.NEXT -> 16.dp
                 else -> 10.dp
             }
-            Box(Modifier.size(dot).background(if (s.status == StopStatus.AT_STOP || s.status == StopStatus.NEXT) Color(0xFFD32F2F) else color, CircleShape))
+            Box(Modifier.size(dot).background(if (s.status == StopStatus.AT_STOP || s.status == StopStatus.NEXT) Punctuality.late else color, CircleShape))
         }
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
@@ -150,8 +151,8 @@ private fun StopTimelineRow(s: TripStop, color: Color, first: Boolean, last: Boo
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
             )
             when (s.status) {
-                StopStatus.AT_STOP -> Text("El tren está aquí", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD32F2F))
-                StopStatus.NEXT -> Text("Próxima parada", style = MaterialTheme.typography.labelSmall, color = Color(0xFFD32F2F))
+                StopStatus.AT_STOP -> Text("El tren está aquí", style = MaterialTheme.typography.labelSmall, color = Punctuality.late)
+                StopStatus.NEXT -> Text("Próxima parada", style = MaterialTheme.typography.labelSmall, color = Punctuality.late)
                 else -> Unit
             }
         }

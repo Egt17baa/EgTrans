@@ -1,6 +1,10 @@
 package es.egtrans.app.ui.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,7 +19,6 @@ import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -28,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -39,12 +43,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import es.egtrans.app.BuildConfig
 import es.egtrans.app.data.Repository
+import es.egtrans.app.data.Secret
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.modeIcon
@@ -53,6 +59,7 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.coreVersion
+import es.egtrans.app.ui.theme.GlassCard
 
 private data class Progress(val stage: String, val fraction: Float?)
 
@@ -68,6 +75,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
 
     suspend fun reload() { feeds = runCatching { repo.feeds() }.getOrDefault(emptyList()) }
     LaunchedEffect(Unit) { reload() }
+    SecureWindow()
 
     fun sync(f: FeedInfo) = scope.launch {
         errors.remove(f.id)
@@ -89,10 +97,14 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
             )
             feeds.forEach { f ->
                 FeedCard(f, progress[f.id], errors[f.id], onSync = { sync(f) }, onDelete = {
-                    scope.launch { runCatching { repo.deleteFeed(f.id) }; reload() }
+                    scope.launch {
+                        errors.remove(f.id)
+                        runCatching { repo.deleteFeed(f.id) }.onFailure { errors[f.id] = "No se ha podido borrar: " + it.userMessage() }
+                        reload()
+                    }
                 })
             }
-            Card {
+            GlassCard {
                 Column(Modifier.padding(12.dp)) {
                     Text("Días de horarios a guardar: $days", style = MaterialTheme.typography.titleSmall)
                     Slider(value = days.toFloat(), onValueChange = { scope.launch { settings.setDaysAhead(it.toInt()) } }, valueRange = 1f..14f, steps = 12)
@@ -106,11 +118,37 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     }
 }
 
+/**
+ * Mientras se ve esta pantalla (credenciales), el sistema no permite capturas
+ * ni la muestra en la vista de apps recientes.
+ */
+@Composable
+private fun SecureWindow() {
+    val view = LocalView.current
+    DisposableEffect(view) {
+        val window = view.context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/** Teclado de contraseña: sin sugerencias ni aprendizaje de lo que se escribe. */
+private val SECRET_KEYBOARD = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
+
+private const val REENTER =
+    "No se ha podido leer el valor guardado (por ejemplo, tras cambiar el bloqueo de pantalla o restaurar el móvil). Vuelve a introducirlo."
+
 private val DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 @Composable
 private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Unit, onDelete: () -> Unit) {
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(modeIcon(f.mode), null)
@@ -161,13 +199,15 @@ private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Un
 private fun EmtCard(repo: Repository, settings: SettingsStore) {
     val scope = rememberCoroutineScope()
     val savedEmail by settings.emtEmail.collectAsState(initial = "")
+    val savedClientId by settings.emtClientId.collectAsState(initial = "")
     val has by settings.hasEmtCredentials.collectAsState(initial = false)
+    val unreadable by settings.unreadableSecrets.collectAsState(initial = emptySet())
     var email by remember(savedEmail) { mutableStateOf(savedEmail) }
     var password by remember { mutableStateOf("") }
-    var clientId by remember { mutableStateOf("") }
+    var clientId by remember(savedClientId) { mutableStateOf(savedClientId) }
     var passKey by remember { mutableStateOf("") }
     var status by remember { mutableStateOf<String?>(null) }
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("EMT Madrid: llegadas en tiempo real", style = MaterialTheme.typography.titleSmall)
             Text(
@@ -179,20 +219,35 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
             OutlinedTextField(password, { password = it }, label = { Text(if (has) "Contraseña (guardada)" else "Contraseña") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                keyboardOptions = SECRET_KEYBOARD)
+            if (Secret.EMT_PASSWORD in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Text("O, si eres desarrollador, X-ClientId y passKey:", style = MaterialTheme.typography.labelSmall)
-            OutlinedTextField(clientId, { clientId = it }, label = { Text("X-ClientId") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(clientId, { clientId = it }, label = { Text("X-ClientId") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
             OutlinedTextField(passKey, { passKey = it }, label = { Text("passKey") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = SECRET_KEYBOARD)
+            if (Secret.EMT_PASS_KEY in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
                     scope.launch {
-                        settings.saveEmt(email, password, clientId, passKey)
-                        password = ""; passKey = ""
-                        status = runCatching { repo.checkEmt() }.fold({ "Cuenta verificada correctamente." }, { it.userMessage() })
+                        status = runCatching {
+                            settings.saveEmt(email, password, clientId, passKey)
+                            password = ""; passKey = ""
+                            repo.emtLogout()
+                            repo.checkEmt()
+                        }.fold({ "Cuenta verificada correctamente." }, { it.userMessage() })
                     }
                 }) { Text("Guardar y comprobar") }
-                if (has) OutlinedButton(onClick = { scope.launch { settings.saveEmt("", "", "", ""); email = ""; status = "Credenciales borradas." } }) {
+                if (has) OutlinedButton(onClick = {
+                    scope.launch {
+                        status = runCatching {
+                            settings.saveEmt("", "", "", "")
+                            repo.emtLogout()
+                            email = ""; clientId = ""
+                        }.fold({ "Credenciales borradas." }, { it.userMessage() })
+                    }
+                }) {
                     Text("Borrar")
                 }
             }
@@ -205,8 +260,10 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
 private fun NapCard(settings: SettingsStore) {
     val scope = rememberCoroutineScope()
     val has by settings.hasNapKey.collectAsState(initial = false)
+    val unreadable by settings.unreadableSecrets.collectAsState(initial = emptySet())
     var key by remember { mutableStateOf("") }
-    Card {
+    var status by remember { mutableStateOf<String?>(null) }
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Punto de Acceso Nacional (OUIGO y otros)", style = MaterialTheme.typography.titleSmall)
             Text(
@@ -215,18 +272,27 @@ private fun NapCard(settings: SettingsStore) {
                 style = MaterialTheme.typography.bodySmall,
             )
             OutlinedTextField(key, { key = it }, label = { Text(if (has) "Clave guardada (escribe para cambiarla)" else "Clave API del NAP") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+                singleLine = true, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = SECRET_KEYBOARD)
+            if (Secret.NAP_KEY in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { scope.launch { settings.saveNapKey(key); key = "" } }, enabled = key.isNotBlank()) { Text("Guardar") }
-                if (has) TextButton(onClick = { scope.launch { settings.saveNapKey("") } }) { Text("Borrar clave") }
+                Button(onClick = {
+                    scope.launch {
+                        status = runCatching { settings.saveNapKey(key); key = "" }.fold({ "Clave guardada." }, { it.userMessage() })
+                    }
+                }, enabled = key.isNotBlank()) { Text("Guardar") }
+                if (has) TextButton(onClick = {
+                    scope.launch { status = runCatching { settings.saveNapKey("") }.fold({ "Clave borrada." }, { it.userMessage() }) }
+                }) { Text("Borrar clave") }
             }
+            status?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
 
 @Composable
 private fun AboutCard(onOpen: (String) -> Unit, onOpenLicenses: () -> Unit) {
-    Card {
+    GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Acerca de EgTrans", style = MaterialTheme.typography.titleSmall)
             Text("Versión ${BuildConfig.VERSION_NAME} · núcleo ${coreVersion()}", style = MaterialTheme.typography.bodySmall)

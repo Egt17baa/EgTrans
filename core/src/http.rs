@@ -1,42 +1,55 @@
-//! Cliente HTTP (ureq + rustls con raíces de Mozilla incluidas).
+//! Cliente HTTP (ureq + rustls).
+//!
+//! Seguridad:
+//! - Solo HTTPS. Las redirecciones no las sigue ureq sino este módulo, una a
+//!   una: nunca se sigue una redirección a `http://`, y las cabeceras del
+//!   llamante (claves y credenciales) solo viajan mientras el destino sea el
+//!   mismo origen (esquema, host y puerto) que la petición original.
+//! - Las peticiones `POST` no siguen redirecciones.
+//! - En Android se usan las CA del sistema que entrega la app; si no hay,
+//!   las raíces de Mozilla incluidas en el binario.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Once};
 use std::time::Duration;
 
-use ureq::tls::{PemItem, RootCerts, TlsConfig, parse_pem};
+use ureq::http::{Response, Uri};
+use ureq::tls::{Certificate, RootCerts, TlsConfig};
+use ureq::{Agent, Body};
 
 use crate::error::{CoreError, Result};
 
 static PROVIDER: Once = Once::new();
 
+/// Número máximo de redirecciones que se siguen.
+const MAX_HOPS: usize = 5;
+
 pub struct Http {
-    agent: ureq::Agent,
+    agent: Agent,
+    https_only: bool,
+}
+
+enum Method<'a> {
+    Get,
+    Post(&'a str),
 }
 
 impl Http {
-    pub fn new() -> Self {
-        // `ring` compila sin CMake con el NDK de Android.
+    /// Cliente que confía en las CA dadas (DER). Vacío = raíces por defecto.
+    pub fn with_roots(system_roots: Vec<Vec<u8>>) -> Self {
+        Self::build(select_roots(system_roots), true)
+    }
+
+    fn build(roots: RootCerts, https_only: bool) -> Self {
+        // `ring` compila sin CMake con el NDK de Android (aws-lc-rs no). Está
+        // marcado como obsoleto solo porque no ofrece intercambio poscuántico.
         #[allow(deprecated)]
         PROVIDER.call_once(|| {
             let _ = rustls::crypto::ring::default_provider().install_default();
         });
-        // En escritorio/CI puede haber un proxy con CA propia (SSL_CERT_FILE).
-        let roots = std::env::var("SSL_CERT_FILE")
-            .ok()
-            .and_then(|p| std::fs::read(p).ok())
-            .map(|pem| {
-                parse_pem(&pem)
-                    .filter_map(|i| match i {
-                        Ok(PemItem::Certificate(c)) => Some(c),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .filter(|v| !v.is_empty())
-            .map(|certs| RootCerts::Specific(Arc::new(certs)))
-            .unwrap_or(RootCerts::WebPki);
-        let agent = ureq::Agent::config_builder()
+        let agent = Agent::config_builder()
+            .https_only(https_only)
+            .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(600)))
             .timeout_connect(Some(Duration::from_secs(20)))
             .user_agent(concat!(
@@ -48,17 +61,98 @@ impl Http {
             .http_status_as_error(true)
             .build()
             .new_agent();
-        Self { agent }
+        Self { agent, https_only }
+    }
+
+    /// Solo para pruebas con servidores locales sin TLS.
+    #[cfg(test)]
+    pub(crate) fn plain_for_tests() -> Self {
+        Self::build(RootCerts::WebPki, false)
+    }
+
+    /// Hace la petición siguiendo las redirecciones de forma controlada.
+    fn call(
+        &self,
+        url: &str,
+        method: Method<'_>,
+        headers: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<Response<Body>> {
+        let mut current: Uri = url
+            .parse()
+            .map_err(|_| CoreError::data(format!("URL no válida: {url}")))?;
+        self.check_scheme(&current)?;
+        let mut send_headers = true;
+        for _ in 0..=MAX_HOPS {
+            let target = current.to_string();
+            let active: &[(&str, &str)] = if send_headers { headers } else { &[] };
+            let resp = match method {
+                Method::Get => {
+                    let mut req = self
+                        .agent
+                        .get(&target)
+                        .config()
+                        .timeout_global(timeout)
+                        .build();
+                    for (k, v) in active {
+                        req = req.header(*k, *v);
+                    }
+                    req.call()?
+                }
+                Method::Post(body) => {
+                    let mut req = self
+                        .agent
+                        .post(&target)
+                        .config()
+                        .timeout_global(timeout)
+                        .build()
+                        .header("Content-Type", "application/json");
+                    for (k, v) in active {
+                        req = req.header(*k, *v);
+                    }
+                    req.send(body)?
+                }
+            };
+            if !resp.status().is_redirection() || resp.status().as_u16() == 304 {
+                return Ok(resp);
+            }
+            if matches!(method, Method::Post(_)) {
+                return Err(CoreError::Network {
+                    msg: format!(
+                        "el servidor redirigió una petición POST ({})",
+                        resp.status()
+                    ),
+                });
+            }
+            let location = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| CoreError::Network {
+                    msg: "redirección sin destino".into(),
+                })?;
+            let next = resolve(&current, location)?;
+            self.check_scheme(&next)?;
+            // Una vez fuera del origen, las cabeceras ya no vuelven a enviarse.
+            send_headers = send_headers && same_origin(&current, &next);
+            current = next;
+        }
+        Err(CoreError::Network {
+            msg: "demasiadas redirecciones".into(),
+        })
+    }
+
+    fn check_scheme(&self, uri: &Uri) -> Result<()> {
+        if self.https_only && uri.scheme_str() != Some("https") {
+            return Err(CoreError::Network {
+                msg: format!("conexión no segura rechazada: {uri}"),
+            });
+        }
+        Ok(())
     }
 
     pub fn get_string(&self, url: &str, timeout: Duration) -> Result<String> {
-        let mut resp = self
-            .agent
-            .get(url)
-            .config()
-            .timeout_global(Some(timeout))
-            .build()
-            .call()?;
+        let mut resp = self.call(url, Method::Get, &[], Some(timeout))?;
         resp.body_mut()
             .with_config()
             .limit(64 * 1024 * 1024)
@@ -74,11 +168,7 @@ impl Http {
         dest: &mut impl Write,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<u64> {
-        let mut req = self.agent.get(url);
-        for (k, v) in headers {
-            req = req.header(*k, *v);
-        }
-        let mut resp = req.call()?;
+        let mut resp = self.call(url, Method::Get, headers, None)?;
         let total = resp
             .headers()
             .get("content-length")
@@ -105,11 +195,10 @@ impl Http {
     }
 
     pub fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<serde_json::Value> {
-        let mut req = self.agent.get(url);
-        for (k, v) in headers {
-            req = req.header(*k, *v);
-        }
-        let body = req.call()?.body_mut().read_to_string()?;
+        let body = self
+            .call(url, Method::Get, headers, None)?
+            .body_mut()
+            .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
 
@@ -119,14 +208,263 @@ impl Http {
         headers: &[(&str, &str)],
         body: &serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let mut req = self
-            .agent
-            .post(url)
-            .header("Content-Type", "application/json");
-        for (k, v) in headers {
-            req = req.header(*k, *v);
-        }
-        let body = req.send(body.to_string())?.body_mut().read_to_string()?;
+        let text = body.to_string();
+        let body = self
+            .call(url, Method::Post(&text), headers, None)?
+            .body_mut()
+            .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
+    }
+}
+
+/// CA en las que se confía: las del sistema si las hay; si no, en escritorio
+/// las de `SSL_CERT_FILE` (proxies corporativos) y, por último, las de Mozilla.
+fn select_roots(system_roots: Vec<Vec<u8>>) -> RootCerts {
+    let system: Vec<Certificate<'static>> = system_roots
+        .iter()
+        .map(|der| Certificate::from_der(der).to_owned())
+        .collect();
+    if !system.is_empty() {
+        return RootCerts::Specific(Arc::new(system));
+    }
+    #[cfg(not(target_os = "android"))]
+    if let Some(certs) = env_roots() {
+        return RootCerts::Specific(Arc::new(certs));
+    }
+    RootCerts::WebPki
+}
+
+#[cfg(not(target_os = "android"))]
+fn env_roots() -> Option<Vec<Certificate<'static>>> {
+    use ureq::tls::{PemItem, parse_pem};
+    let pem = std::fs::read(std::env::var("SSL_CERT_FILE").ok()?).ok()?;
+    let certs: Vec<_> = parse_pem(&pem)
+        .filter_map(|i| match i {
+            Ok(PemItem::Certificate(c)) => Some(c),
+            _ => None,
+        })
+        .collect();
+    (!certs.is_empty()).then_some(certs)
+}
+
+fn default_port(uri: &Uri) -> Option<u16> {
+    uri.port_u16().or(match uri.scheme_str() {
+        Some("https") => Some(443),
+        Some("http") => Some(80),
+        _ => None,
+    })
+}
+
+/// Mismo esquema, host y puerto.
+fn same_origin(a: &Uri, b: &Uri) -> bool {
+    a.scheme_str() == b.scheme_str()
+        && a.host().map(str::to_ascii_lowercase) == b.host().map(str::to_ascii_lowercase)
+        && default_port(a) == default_port(b)
+}
+
+/// Resuelve el destino de una redirección (absoluto o relativo) respecto a `base`.
+fn resolve(base: &Uri, location: &str) -> Result<Uri> {
+    let bad = || CoreError::Network {
+        msg: format!("redirección no válida: {location}"),
+    };
+    let scheme = base.scheme_str().ok_or_else(bad)?;
+    let authority = base.authority().ok_or_else(bad)?.as_str();
+    let full = if location.contains("://") {
+        location.to_string()
+    } else if let Some(rest) = location.strip_prefix("//") {
+        format!("{scheme}://{rest}")
+    } else if location.starts_with('/') {
+        format!("{scheme}://{authority}{location}")
+    } else {
+        let path = base.path();
+        let dir = &path[..path.rfind('/').map_or(0, |i| i + 1)];
+        let dir = if dir.is_empty() { "/" } else { dir };
+        format!("{scheme}://{authority}{dir}{location}")
+    };
+    let uri: Uri = full.parse().map_err(|_| bad())?;
+    if uri.host().is_none() {
+        return Err(bad());
+    }
+    Ok(uri)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+
+    fn uri(s: &str) -> Uri {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn resolves_absolute_and_relative_locations() {
+        let base = uri("https://a.es/api/v1/fichero?x=1");
+        assert_eq!(
+            resolve(&base, "https://b.es/z").unwrap().to_string(),
+            "https://b.es/z"
+        );
+        assert_eq!(
+            resolve(&base, "//c.es/y").unwrap().to_string(),
+            "https://c.es/y"
+        );
+        assert_eq!(
+            resolve(&base, "/raiz").unwrap().to_string(),
+            "https://a.es/raiz"
+        );
+        assert_eq!(
+            resolve(&base, "otro.zip").unwrap().to_string(),
+            "https://a.es/api/v1/otro.zip"
+        );
+    }
+
+    #[test]
+    fn origin_compares_scheme_host_and_port() {
+        assert!(same_origin(
+            &uri("https://A.es/x"),
+            &uri("https://a.es:443/y")
+        ));
+        assert!(!same_origin(&uri("https://a.es/x"), &uri("https://b.es/x")));
+        assert!(!same_origin(&uri("https://a.es/x"), &uri("http://a.es/x")));
+        assert!(!same_origin(
+            &uri("https://a.es/x"),
+            &uri("https://a.es:8443/x")
+        ));
+    }
+
+    #[test]
+    fn https_only_rejects_plain_urls() {
+        let http = Http::with_roots(Vec::new());
+        let err = http.get_string("http://example.com/", Duration::from_secs(1));
+        assert!(matches!(err, Err(CoreError::Network { .. })), "{err:?}");
+    }
+
+    /// Servidor HTTP mínimo: responde `n` peticiones con `reply(ruta)` y
+    /// devuelve por el canal las cabeceras recibidas (en minúsculas).
+    fn server(
+        n: usize,
+        reply: impl Fn(&str) -> String + Send + 'static,
+    ) -> (u16, mpsc::Receiver<(String, Vec<String>)>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(n) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let mut headers = Vec::new();
+                let mut len = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim_end().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(v) = line.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
+                    }
+                    headers.push(line);
+                }
+                let mut body = vec![0; len];
+                reader.read_exact(&mut body).unwrap();
+                stream.write_all(reply(&path).as_bytes()).unwrap();
+                tx.send((path, headers)).unwrap();
+            }
+        });
+        (port, rx)
+    }
+
+    fn ok(body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    fn redirect(to: &str) -> String {
+        format!(
+            "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )
+    }
+
+    fn has_key(headers: &[String]) -> bool {
+        headers.iter().any(|h| h.starts_with("apikey:"))
+    }
+
+    #[test]
+    fn credentials_are_not_sent_to_another_origin() {
+        let (b_port, b_rx) = server(1, |_| ok("{}"));
+        let (a_port, a_rx) = server(1, move |_| {
+            redirect(&format!("http://127.0.0.1:{b_port}/fin"))
+        });
+        let http = Http::plain_for_tests();
+        let v = http
+            .get_json(
+                &format!("http://127.0.0.1:{a_port}/ini"),
+                &[("ApiKey", "secreta")],
+            )
+            .unwrap();
+        assert_eq!(v, serde_json::json!({}));
+        let (_, a_headers) = a_rx.recv().unwrap();
+        let (path, b_headers) = b_rx.recv().unwrap();
+        assert!(has_key(&a_headers), "el origen sí recibe la clave");
+        assert_eq!(path, "/fin");
+        assert!(!has_key(&b_headers), "el otro origen no debe recibirla");
+    }
+
+    #[test]
+    fn credentials_are_kept_within_the_same_origin() {
+        let (port, rx) = server(2, |path| {
+            if path == "/ini" {
+                redirect("/fin")
+            } else {
+                ok("[]")
+            }
+        });
+        let http = Http::plain_for_tests();
+        http.get_json(
+            &format!("http://127.0.0.1:{port}/ini"),
+            &[("ApiKey", "secreta")],
+        )
+        .unwrap();
+        let (_, first) = rx.recv().unwrap();
+        let (path, second) = rx.recv().unwrap();
+        assert_eq!(path, "/fin");
+        assert!(has_key(&first) && has_key(&second));
+    }
+
+    #[test]
+    fn post_does_not_follow_redirects() {
+        let (port, _rx) = server(1, |_| redirect("/otra"));
+        let http = Http::plain_for_tests();
+        let err = http.post_json(
+            &format!("http://127.0.0.1:{port}/login"),
+            &[("password", "x")],
+            &serde_json::json!({}),
+        );
+        assert!(matches!(err, Err(CoreError::Network { .. })), "{err:?}");
+    }
+
+    #[test]
+    fn redirect_loops_are_cut() {
+        let (port, _rx) = server(MAX_HOPS + 1, |_| redirect("/otra"));
+        let http = Http::plain_for_tests();
+        let err = http.get_string(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(5));
+        assert!(matches!(err, Err(CoreError::Network { .. })), "{err:?}");
+    }
+
+    #[test]
+    fn system_roots_take_precedence() {
+        assert!(matches!(
+            select_roots(vec![vec![0x30, 0x00]]),
+            RootCerts::Specific(_)
+        ));
     }
 }

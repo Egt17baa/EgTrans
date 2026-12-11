@@ -11,6 +11,11 @@ val bindingsDir = layout.buildDirectory.dir("generated/uniffi/kotlin")
 // ABIs a compilar: -PrustAbis=arm64-v8a para builds rápidos de desarrollo.
 val rustAbis = (findProperty("rustAbis") as String? ?: "arm64-v8a,armeabi-v7a,x86_64").split(",")
 
+// Firma propia solo si se dan las variables de entorno. Si no, la release
+// sale SIN FIRMAR (nunca con la clave de depuración): en CI la firma un paso
+// aparte del workflow «Release», el único que ve los secretos.
+val keystorePath: String? = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "es.egtrans.app"
     compileSdk = 37
@@ -21,16 +26,14 @@ android {
         applicationId = "es.egtrans.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo se empaquetan las ABIs para las que se compila el núcleo Rust:
         // si no, un móvil cargaría MapLibre de otra ABI sin libegtrans_core.
         ndk { abiFilters += rustAbis.map { it.trim() } }
     }
 
-    // Firma propia si se dan las variables de entorno (en CI salen de los
-    // secretos del environment «release»); si no, se usa la de depuración.
-    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
     signingConfigs {
         if (keystorePath != null) {
             create("release") {
@@ -47,7 +50,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -66,6 +69,10 @@ android {
     packaging {
         jniLibs.useLegacyPackaging = false
     }
+}
+
+if (keystorePath == null) {
+    logger.lifecycle("EgTrans: sin ANDROID_KEYSTORE_PATH; la APK de release se genera sin firmar.")
 }
 
 kotlin {
@@ -131,6 +138,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation("${libs.jna.get()}@aar")
     implementation(libs.maplibre)
+    implementation(libs.haze)
+    implementation(libs.haze.blur)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
 }

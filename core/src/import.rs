@@ -385,6 +385,7 @@ pub fn import_zip<R: Read + Seek>(
         params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx],
     )?;
     progress.report("guardando", 0, 1);
+    crate::db::build_stop_routes(&tx, feed)?;
     tx.commit()?;
     Ok(stats)
 }
