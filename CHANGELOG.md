@@ -20,6 +20,10 @@
 - Por defecto la app sigue el modo claro u oscuro del sistema: si tienes el
   móvil en modo claro, la verás en claro. Para volver al aspecto de antes,
   elige «Oscuro» en Apariencia.
+- **Líneas sin viajes en los datos oficiales** (como la línea 3 de Metro, que el
+  CRTM no publica desde mayo de 2025): el aviso explica que es un fallo de los
+  datos del operador, no que la línea esté cerrada, y que aparecerá al
+  actualizar en cuanto lo corrijan.
 - Las luces del fondo oscuro son algo más tenues y los colores de acento algo
   más claros, para que el texto se lea bien.
 
