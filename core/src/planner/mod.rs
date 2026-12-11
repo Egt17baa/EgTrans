@@ -4,9 +4,32 @@
 
 pub(crate) mod footpaths;
 mod places;
+mod raptor;
 pub(crate) mod timetable;
 
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use rusqlite::{Connection, OptionalExtension, params};
+
+use crate::catalog::{TransportMode, mode_for};
+use crate::error::{CoreError, Result};
+use crate::queries::{feed_mode, haversine_m, natural_key};
+use crate::timeutil::{date_to_int, local_date};
+use raptor::{Network, RawLeg};
+use timetable::TripRun;
+
 pub use places::{resolve, search_places};
+
+/// Ventana de salidas que se buscan (en «llegar a las…», de llegadas).
+const WINDOW_S: i64 = 2 * 3600;
+/// Duración máxima de un trayecto: horario que se carga más allá de la ventana.
+const MAX_TRAVEL_S: i64 = 3 * 3600;
+/// Las paradas de Cercanías más lejos del origen y del destino no se usan.
+const CERCANIAS_RADIUS_M: f64 = 60_000.0;
+/// Tope de búsquedas para reunir las alternativas.
+const MAX_SEARCHES: usize = 30;
+/// Como mucho estos resultados.
+const MAX_RESULTS: u32 = 5;
 
 /// Redes que entran en el planificador: trenes de cercanías y metros.
 pub const PLANNER_FEEDS: [&str; 5] = [
@@ -48,4 +71,514 @@ pub struct PlaceHit {
     pub lines: Vec<crate::lines::TransferLine>,
     pub lat: f64,
     pub lon: f64,
+}
+
+/// Parada de un trayecto.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StopRef {
+    pub feed_id: String,
+    pub stop_id: String,
+    pub name: String,
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// Paso por una parada a una hora (epoch).
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct StopTime {
+    pub stop: StopRef,
+    pub time: i64,
+}
+
+/// Tramo de un trayecto: en tren (o metro) o a pie.
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum Leg {
+    Ride {
+        feed_id: String,
+        route_id: String,
+        line: String,
+        color: Option<String>,
+        text_color: Option<String>,
+        mode: TransportMode,
+        headsign: String,
+        from: StopRef,
+        to: StopRef,
+        departure: i64,
+        arrival: i64,
+        /// Paradas del tramo, de la de subida a la de bajada.
+        stops: Vec<StopTime>,
+        /// Horas calculadas a partir de frecuencias o de un calendario aproximado.
+        approximate: bool,
+    },
+    Walk {
+        from: StopRef,
+        to: StopRef,
+        seconds: u32,
+        meters: u32,
+    },
+}
+
+/// Un trayecto de puerta de estación a puerta de estación.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct Journey {
+    pub departure: i64,
+    pub arrival: i64,
+    pub transfers: u32,
+    pub approximate: bool,
+    pub legs: Vec<Leg>,
+    pub notices: Vec<String>,
+}
+
+/// Datos de una parada para el cálculo y para mostrarla.
+struct StopData {
+    node: StopNode,
+    name: String,
+}
+
+/// Trayectos de `origin` a `destination`: los que salen a partir de `time` en las 2 horas
+/// siguientes o, con `arrive_by`, los que llegan como tarde a `time` en las 2 horas
+/// anteriores. Combina Cercanías y metros con transbordos a pie de hasta 300 m.
+pub fn plan(
+    conn: &Connection,
+    origin: &PlaceRef,
+    destination: &PlaceRef,
+    time: i64,
+    arrive_by: bool,
+    max_results: u32,
+) -> Result<Vec<Journey>> {
+    let max = max_results.clamp(1, MAX_RESULTS) as usize;
+    let from_stops = resolve(conn, origin)?;
+    let to_stops = resolve(conn, destination)?;
+    let same_group = origin.stops.iter().any(|s| destination.stops.contains(s));
+    if same_group || from_stops.iter().any(|s| to_stops.contains(s)) {
+        return Err(CoreError::data("El origen y el destino son el mismo lugar"));
+    }
+    check_window(conn, from_stops.iter().chain(&to_stops), time)?;
+    let notices = notices(conn, origin, destination, &from_stops, &to_stops)?;
+
+    let mut stops = StopIndex::default();
+    let from_idx: Vec<usize> = from_stops
+        .iter()
+        .map(|(f, s)| stops.get(conn, f, s))
+        .collect::<Result<_>>()?;
+    let to_idx: Vec<usize> = to_stops
+        .iter()
+        .map(|(f, s)| stops.get(conn, f, s))
+        .collect::<Result<_>>()?;
+    let centers = [stops.center(&from_idx), stops.center(&to_idx)];
+    let keep = |feed: &str, _: &str, pos: Option<(f64, f64)>| {
+        feed != "renfe-cercanias"
+            || pos.is_some_and(|(lat, lon)| {
+                centers
+                    .iter()
+                    .flatten()
+                    .any(|&(clat, clon)| haversine_m(lat, lon, clat, clon) <= CERCANIAS_RADIUS_M)
+            })
+    };
+    let feeds = installed_feeds(conn)?;
+    let (lo, hi) = if arrive_by {
+        (time - WINDOW_S - MAX_TRAVEL_S, time)
+    } else {
+        (time, time + WINDOW_S + MAX_TRAVEL_S)
+    };
+    let runs = timetable::load_runs(conn, &feeds, lo, hi, &keep)?;
+    let run_stops: Vec<Vec<(usize, i64, i64)>> = runs
+        .iter()
+        .map(|r| {
+            r.stops
+                .iter()
+                .map(|(s, a, d)| Ok((stops.get(conn, &r.feed, s)?, *a, *d)))
+                .collect::<Result<_>>()
+        })
+        .collect::<Result<_>>()?;
+    let nodes: Vec<StopNode> = stops.data.iter().map(|d| d.node.clone()).collect();
+    let net = Network::build(&run_stops, footpaths::footpaths(&nodes), arrive_by);
+
+    let (sources, targets, start) = if arrive_by {
+        (&to_idx, &from_idx, -time)
+    } else {
+        (&from_idx, &to_idx, time)
+    };
+    let found = alternatives(&net, sources, targets, start, start + WINDOW_S, max);
+    if found.is_empty() {
+        return Err(CoreError::not_found(
+            notices
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "No hay trayectos en las próximas 2 horas".to_string()),
+        ));
+    }
+    let mut routes = RouteCache::default();
+    found
+        .iter()
+        .map(|legs| {
+            journey(
+                conn,
+                &net,
+                &runs,
+                &stops,
+                &mut routes,
+                legs,
+                arrive_by,
+                &notices,
+            )
+        })
+        .collect()
+}
+
+/// Búsquedas sucesivas, cada una 60 s después de la salida más temprana de la anterior,
+/// hasta tener `max` trayectos que no se mejoran entre sí o salir de la ventana.
+fn alternatives(
+    net: &Network,
+    sources: &[usize],
+    targets: &[usize],
+    start: i64,
+    end: i64,
+    max: usize,
+) -> Vec<Vec<RawLeg>> {
+    let mut seen: HashSet<Vec<RawLeg>> = HashSet::new();
+    // (salida, llegada, transbordos, tramos)
+    let mut all: Vec<(i64, i64, usize, Vec<RawLeg>)> = Vec::new();
+    let mut t = start;
+    for _ in 0..MAX_SEARCHES {
+        if t > end {
+            break;
+        }
+        let found = net.search(sources, targets, t);
+        if found.is_empty() {
+            break;
+        }
+        let mut next = i64::MAX;
+        for mut legs in found {
+            net.tighten(&mut legs);
+            let (dep, arr) = net.times(&legs);
+            next = next.min(dep);
+            let rides = legs
+                .iter()
+                .filter(|l| matches!(l, RawLeg::Ride { .. }))
+                .count();
+            if dep <= end && seen.insert(legs.clone()) {
+                all.push((dep, arr, rides.saturating_sub(1), legs));
+            }
+        }
+        all = pareto(all);
+        if all.len() >= max {
+            break;
+        }
+        t = next.saturating_add(60);
+    }
+    all.truncate(max);
+    all.into_iter().map(|(_, _, _, legs)| legs).collect()
+}
+
+/// Quita los trayectos que otro mejora o iguala (sale igual o más tarde, llega igual o
+/// antes y con los mismos transbordos o menos) y ordena por salida.
+fn pareto(mut all: Vec<(i64, i64, usize, Vec<RawLeg>)>) -> Vec<(i64, i64, usize, Vec<RawLeg>)> {
+    all.sort_by_key(|a| (a.0, a.1, a.2));
+    let mut keep: Vec<(i64, i64, usize, Vec<RawLeg>)> = Vec::new();
+    for (i, j) in all.iter().enumerate() {
+        let beaten = all.iter().enumerate().any(|(k, o)| {
+            k != i
+                && o.0 >= j.0
+                && o.1 <= j.1
+                && o.2 <= j.2
+                && ((o.0, o.1, o.2) != (j.0, j.1, j.2) || k < i)
+        });
+        if !beaten {
+            keep.push(j.clone());
+        }
+    }
+    keep
+}
+
+/// Comprueba que hay horarios descargados para el día de `time` en alguna red.
+fn check_window<'a>(
+    conn: &Connection,
+    stops: impl Iterator<Item = &'a (String, String)>,
+    time: i64,
+) -> Result<()> {
+    let day = date_to_int(local_date(time));
+    let feeds: BTreeSet<&str> = stops.map(|(f, _)| f.as_str()).collect();
+    let mut st =
+        conn.prepare_cached("SELECT window_start, window_end FROM feeds WHERE feed = ?1")?;
+    for feed in feeds {
+        let window: Option<(i64, i64)> = st
+            .query_row([feed], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        if window.is_some_and(|(a, b)| (a..=b).contains(&day)) {
+            return Ok(());
+        }
+    }
+    Err(CoreError::data("Descarga horarios para ese día en Datos"))
+}
+
+/// Avisos de líneas sin horarios que pasan por el origen o el destino.
+fn notices(
+    conn: &Connection,
+    origin: &PlaceRef,
+    destination: &PlaceRef,
+    from_stops: &[(String, String)],
+    to_stops: &[(String, String)],
+) -> Result<Vec<String>> {
+    let mut st = conn.prepare_cached(
+        "SELECT DISTINCT COALESCE(NULLIF(r.short_name, ''), r.route_id)
+         FROM line_itineraries li JOIN routes r ON r.feed = li.feed AND r.route_id = li.route_id
+         WHERE li.feed = ?1 AND li.stop_id = ?2
+           AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.feed = r.feed AND t.route_id = r.route_id)",
+    )?;
+    let places = origin.stops.iter().chain(&destination.stops);
+    let stops: BTreeSet<(&str, &str)> = places
+        .map(|p| (p.feed_id.as_str(), p.stop_id.as_str()))
+        .chain(
+            from_stops
+                .iter()
+                .chain(to_stops)
+                .map(|(f, s)| (f.as_str(), s.as_str())),
+        )
+        .collect();
+    let mut lines: BTreeSet<String> = BTreeSet::new();
+    for (feed, stop) in stops {
+        for line in st.query_map(params![feed, stop], |r| r.get::<_, String>(0))? {
+            lines.insert(line?);
+        }
+    }
+    let mut lines: Vec<String> = lines.into_iter().collect();
+    lines.sort_by_key(|l| natural_key(l));
+    Ok(lines
+        .into_iter()
+        .map(|l| {
+            format!(
+                "La línea {l} no tiene horarios en los datos del CRTM; puede haber un camino más corto por ella."
+            )
+        })
+        .collect())
+}
+
+fn installed_feeds(conn: &Connection) -> Result<Vec<&'static str>> {
+    let mut st = conn.prepare_cached("SELECT 1 FROM feeds WHERE feed = ?1")?;
+    let mut out = Vec::new();
+    for feed in PLANNER_FEEDS {
+        if st.exists([feed])? {
+            out.push(feed);
+        }
+    }
+    Ok(out)
+}
+
+/// `(nombre, estación padre, lat, lon)` de una parada.
+type StopRow = (String, Option<String>, Option<f64>, Option<f64>);
+/// `(línea, color, color del texto, tipo)` de una ruta.
+type RouteRow = (String, Option<String>, Option<String>, i64);
+
+/// Paradas usadas en el cálculo, con índice.
+#[derive(Default)]
+struct StopIndex {
+    index: HashMap<(String, String), usize>,
+    data: Vec<StopData>,
+}
+
+impl StopIndex {
+    fn get(&mut self, conn: &Connection, feed: &str, stop: &str) -> Result<usize> {
+        if let Some(&i) = self.index.get(&(feed.to_string(), stop.to_string())) {
+            return Ok(i);
+        }
+        let mut st = conn.prepare_cached(
+            "SELECT name, parent, lat, lon FROM stops WHERE feed = ?1 AND stop_id = ?2",
+        )?;
+        let row: Option<StopRow> = st
+            .query_row(params![feed, stop], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()?;
+        let (name, parent, lat, lon) = row.unwrap_or_else(|| (stop.to_string(), None, None, None));
+        let i = self.data.len();
+        self.data.push(StopData {
+            node: StopNode {
+                feed: feed.to_string(),
+                stop_id: stop.to_string(),
+                parent,
+                // Sin coordenadas no hay tramos a pie, salvo dentro de la estación.
+                lat: lat.unwrap_or(f64::NAN),
+                lon: lon.unwrap_or(f64::NAN),
+            },
+            name,
+        });
+        self.index.insert((feed.to_string(), stop.to_string()), i);
+        Ok(i)
+    }
+
+    /// Centro de un conjunto de paradas con coordenadas.
+    fn center(&self, stops: &[usize]) -> Option<(f64, f64)> {
+        let pos: Vec<(f64, f64)> = stops
+            .iter()
+            .map(|&i| (self.data[i].node.lat, self.data[i].node.lon))
+            .filter(|(lat, lon)| lat.is_finite() && lon.is_finite())
+            .collect();
+        if pos.is_empty() {
+            return None;
+        }
+        let n = pos.len() as f64;
+        Some((
+            pos.iter().map(|p| p.0).sum::<f64>() / n,
+            pos.iter().map(|p| p.1).sum::<f64>() / n,
+        ))
+    }
+
+    fn stop_ref(&self, i: usize) -> StopRef {
+        let d = &self.data[i];
+        let finite = |v: f64| if v.is_finite() { v } else { 0.0 };
+        StopRef {
+            feed_id: d.node.feed.clone(),
+            stop_id: d.node.stop_id.clone(),
+            name: d.name.clone(),
+            lat: finite(d.node.lat),
+            lon: finite(d.node.lon),
+        }
+    }
+}
+
+/// Datos de las rutas ya consultadas.
+#[derive(Default)]
+struct RouteCache(HashMap<(String, String), RouteRow>);
+
+impl RouteCache {
+    fn get(&mut self, conn: &Connection, feed: &str, route: &str) -> Result<RouteRow> {
+        let key = (feed.to_string(), route.to_string());
+        if let Some(v) = self.0.get(&key) {
+            return Ok(v.clone());
+        }
+        let mut st = conn.prepare_cached(
+            "SELECT COALESCE(NULLIF(short_name, ''), NULLIF(long_name, ''), route_id),
+                    color, text_color, route_type
+             FROM routes WHERE feed = ?1 AND route_id = ?2",
+        )?;
+        let v = st
+            .query_row(params![feed, route], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .optional()?
+            .unwrap_or_else(|| (route.to_string(), None, None, 1));
+        self.0.insert(key, v.clone());
+        Ok(v)
+    }
+}
+
+/// Pasa un trayecto de la red (invertida en «llegar a las…») a tramos con horas reales.
+#[allow(clippy::too_many_arguments)]
+fn journey(
+    conn: &Connection,
+    net: &Network,
+    runs: &[TripRun],
+    stops: &StopIndex,
+    routes: &mut RouteCache,
+    raw: &[RawLeg],
+    reverse: bool,
+    notices: &[String],
+) -> Result<Journey> {
+    let mut legs = Vec::with_capacity(raw.len());
+    let ordered: Vec<&RawLeg> = if reverse {
+        raw.iter().rev().collect()
+    } else {
+        raw.iter().collect()
+    };
+    for leg in ordered {
+        match *leg {
+            RawLeg::Walk {
+                from,
+                to,
+                seconds,
+                meters,
+            } => {
+                let (from, to) = if reverse { (to, from) } else { (from, to) };
+                legs.push(Leg::Walk {
+                    from: stops.stop_ref(from),
+                    to: stops.stop_ref(to),
+                    seconds,
+                    meters,
+                });
+            }
+            RawLeg::Ride {
+                pattern,
+                trip,
+                board,
+                alight,
+            } => {
+                let pat = &net.patterns[pattern];
+                let run = &runs[pat.trips[trip].run];
+                let n = run.stops.len();
+                let (board, alight) = if reverse {
+                    (n - 1 - alight, n - 1 - board)
+                } else {
+                    (board, alight)
+                };
+                let index = |pos: usize| {
+                    let (f, s) = (&run.feed, &run.stops[pos].0);
+                    stops.index[&(f.clone(), s.clone())]
+                };
+                let (line, color, text_color, route_type) =
+                    routes.get(conn, &run.feed, &run.route_id)?;
+                let headsign = run
+                    .headsign
+                    .clone()
+                    .filter(|h| !h.trim().is_empty())
+                    .unwrap_or_else(|| stops.data[index(n - 1)].name.clone());
+                let times: Vec<StopTime> = (board..=alight)
+                    .map(|pos| StopTime {
+                        stop: stops.stop_ref(index(pos)),
+                        time: if pos == board {
+                            run.stops[pos].2
+                        } else {
+                            run.stops[pos].1
+                        },
+                    })
+                    .collect();
+                legs.push(Leg::Ride {
+                    feed_id: run.feed.clone(),
+                    route_id: run.route_id.clone(),
+                    line,
+                    color,
+                    text_color,
+                    mode: mode_for(feed_mode(&run.feed), route_type),
+                    headsign,
+                    from: stops.stop_ref(index(board)),
+                    to: stops.stop_ref(index(alight)),
+                    departure: run.stops[board].2,
+                    arrival: run.stops[alight].1,
+                    stops: times,
+                    approximate: run.approximate,
+                });
+            }
+        }
+    }
+    let rides: Vec<(i64, i64, bool)> = legs
+        .iter()
+        .filter_map(|l| match l {
+            Leg::Ride {
+                departure,
+                arrival,
+                approximate,
+                ..
+            } => Some((*departure, *arrival, *approximate)),
+            Leg::Walk { .. } => None,
+        })
+        .collect();
+    let walk_secs = |l: Option<&Leg>| match l {
+        Some(Leg::Walk { seconds, .. }) => i64::from(*seconds),
+        _ => 0,
+    };
+    let first = rides
+        .first()
+        .ok_or_else(|| CoreError::data("trayecto sin trenes"))?;
+    let last = rides
+        .last()
+        .ok_or_else(|| CoreError::data("trayecto sin trenes"))?;
+    Ok(Journey {
+        departure: first.0 - walk_secs(legs.first()),
+        arrival: last.1 + walk_secs(legs.last()),
+        // Como mucho 5 trenes.
+        transfers: (rides.len() - 1) as u32,
+        approximate: rides.iter().any(|r| r.2),
+        legs,
+        notices: notices.to_vec(),
+    })
 }

@@ -1,6 +1,4 @@
 //! Horario de un intervalo: los viajes que pasan por las paradas elegidas.
-// TEMPORAL: lo usa el RAPTOR (tarea 4); quitar entonces.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::{BTreeSet, HashSet};
 

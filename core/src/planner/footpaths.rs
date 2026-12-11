@@ -1,6 +1,4 @@
 //! Transbordos a pie: dentro de una estación y entre estaciones cercanas.
-// TEMPORAL: lo usa el RAPTOR (tarea 4); quitar entonces.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use super::StopNode;
 use crate::lines::bbox;

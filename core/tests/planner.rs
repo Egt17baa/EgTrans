@@ -2,8 +2,10 @@
 
 use std::io::{Cursor, Write};
 
-use egtrans_core::planner::{self, PlaceRef, PlaceStop};
-use egtrans_core::{db, import, timeutil::Date};
+use egtrans_core::CoreError;
+use egtrans_core::planner::{self, Journey, Leg, PlaceRef, PlaceStop};
+use egtrans_core::timeutil::{Date, local_epoch};
+use egtrans_core::{db, import};
 use zip::write::SimpleFileOptions;
 
 fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
@@ -26,7 +28,16 @@ const CAL: &str = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,
 
 /// Metro de Madrid: Sol y Atocha Renfe con andenes, y Pacífico suelta.
 fn metro() -> Vec<u8> {
-    zip_of(&[
+    metro_with("", &[])
+}
+
+/// Metro de Madrid con rutas (líneas de `routes.txt`) y ficheros de más.
+fn metro_with(more_routes: &str, more_files: &[(&str, &str)]) -> Vec<u8> {
+    let routes = format!(
+        "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+         4__1___,A,1,Pinar de Chamartín - Valdecarros,1,38A3DC\n{more_routes}"
+    );
+    let mut files = vec![
         ("agency.txt", AGENCY),
         ("calendar.txt", CAL),
         (
@@ -39,11 +50,7 @@ fn metro() -> Vec<u8> {
              par_4_3,Pacífico,40.4010,-3.6760,1,\n\
              4_3,Pacífico,40.4010,-3.6760,0,par_4_3\n",
         ),
-        (
-            "routes.txt",
-            "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
-             4__1___,A,1,Pinar de Chamartín - Valdecarros,1,38A3DC\n",
-        ),
+        ("routes.txt", routes.as_str()),
         (
             "trips.txt",
             "route_id,service_id,trip_id,trip_headsign\n4__1___,S,M1,Valdecarros\n",
@@ -55,7 +62,9 @@ fn metro() -> Vec<u8> {
              M1,08:04:00,08:04:00,4_2,2\n\
              M1,08:07:00,08:07:00,4_3,3\n",
         ),
-    ])
+    ];
+    files.extend_from_slice(more_files);
+    zip_of(&files)
 }
 
 /// Cercanías Madrid: Sol y Atocha (a menos de 300 m de las del metro) y Guadalajara.
@@ -206,4 +215,389 @@ fn resolve_expands_platforms() {
         planner::resolve(&conn, &unknown),
         Err(egtrans_core::CoreError::NotFound { .. })
     ));
+}
+
+// --- Trayectos -----------------------------------------------------------------------
+
+/// Paradas de Metrovalencia de prueba: `(id, nombre, lat, lon)`, a más de 300 m entre sí.
+const VLC_STOPS: [(&str, &str, f64, f64); 6] = [
+    ("P", "Paiporta", 39.4280, -0.4170),
+    ("S", "Safranar", 39.4560, -0.3900),
+    ("C", "Colón", 39.4700, -0.3700),
+    ("T", "Torrent", 39.4370, -0.4650),
+    ("X", "Xàtiva", 39.4670, -0.3770),
+    ("AL", "Alameda", 39.4740, -0.3640),
+];
+
+/// Un viaje: `(id, ruta, [(parada, minutos desde las 00:00 del día de servicio)])`.
+type TripDef = (String, &'static str, Vec<(&'static str, i64)>);
+
+fn hms(min: i64) -> String {
+    format!("{:02}:{:02}:00", min / 60, min % 60)
+}
+
+/// GTFS de Metrovalencia con las rutas 1, 2, 3 y 7 y los viajes dados.
+fn valencia(trips: &[TripDef]) -> Vec<u8> {
+    let mut stops = String::from("stop_id,stop_name,stop_lat,stop_lon\n");
+    for (id, name, lat, lon) in VLC_STOPS {
+        stops += &format!("{id},{name},{lat},{lon}\n");
+    }
+    let routes = "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
+                  1,A,1,Bétera - Castelló,1,E0B000\n\
+                  2,A,2,Llíria - Torrent,1,D0006F\n\
+                  3,A,3,Rafelbunyol - Aeroport,1,C00000\n\
+                  7,A,7,Marítim - Torrent Avinguda,1,EE7203\n";
+    let mut trips_txt = String::from("route_id,service_id,trip_id,trip_headsign\n");
+    let mut times = String::from("trip_id,arrival_time,departure_time,stop_id,stop_sequence\n");
+    for (id, route, stops_of_trip) in trips {
+        trips_txt += &format!("{route},S,{id},\n");
+        for (i, (stop, min)) in stops_of_trip.iter().enumerate() {
+            let t = hms(*min);
+            times += &format!("{id},{t},{t},{stop},{}\n", i + 1);
+        }
+    }
+    zip_of(&[
+        ("agency.txt", AGENCY),
+        ("calendar.txt", CAL),
+        ("stops.txt", &stops),
+        ("routes.txt", routes),
+        ("trips.txt", &trips_txt),
+        ("stop_times.txt", &times),
+    ])
+}
+
+/// Línea 7 de Paiporta a Colón por Safranar, cada 10 min de 08:00 a 08:50.
+fn line7() -> Vec<TripDef> {
+    (0..6)
+        .map(|i| {
+            let t = 8 * 60 + 10 * i;
+            (
+                format!("L7_{i}"),
+                "7",
+                vec![("P", t), ("S", t + 8), ("C", t + 14)],
+            )
+        })
+        .collect()
+}
+
+fn place(feed: &str, stop: &str) -> PlaceRef {
+    PlaceRef {
+        stops: vec![PlaceStop {
+            feed_id: feed.into(),
+            stop_id: stop.into(),
+        }],
+    }
+}
+
+fn day() -> Date {
+    Date::new(2026, 12, 11).unwrap()
+}
+
+fn at(h: i8, m: i8) -> i64 {
+    local_epoch(day(), h, m)
+}
+
+fn rides(j: &Journey) -> Vec<&Leg> {
+    j.legs
+        .iter()
+        .filter(|l| matches!(l, Leg::Ride { .. }))
+        .collect()
+}
+
+fn plan_vlc(trips: &[TripDef], from: &str, to: &str, time: i64, arrive_by: bool) -> Vec<Journey> {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(trips))]);
+    planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", from),
+        &place("fgv-metrovalencia", to),
+        time,
+        arrive_by,
+        5,
+    )
+    .unwrap()
+}
+
+#[test]
+fn direct_trip_lists_next_departures() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "P"),
+        &place("fgv-metrovalencia", "C"),
+        at(7, 55),
+        false,
+        3,
+    )
+    .unwrap();
+    assert_eq!(got.len(), 3, "{got:#?}");
+    let deps: Vec<i64> = got.iter().map(|j| j.departure).collect();
+    assert_eq!(deps, vec![at(8, 0), at(8, 10), at(8, 20)]);
+    for j in &got {
+        assert_eq!(j.legs.len(), 1);
+        assert_eq!(j.transfers, 0);
+        assert_eq!(j.arrival - j.departure, 14 * 60);
+        assert!(!j.approximate);
+    }
+}
+
+#[test]
+fn ride_lists_intermediate_stops_in_order() {
+    let got = plan_vlc(&line7(), "P", "C", at(7, 55), false);
+    let Leg::Ride {
+        line,
+        headsign,
+        from,
+        to,
+        stops,
+        color,
+        ..
+    } = &got[0].legs[0]
+    else {
+        panic!("{:?}", got[0].legs);
+    };
+    assert_eq!(line, "7");
+    assert_eq!(color.as_deref(), Some("EE7203"));
+    // Sin destino en el viaje: el nombre de la última parada.
+    assert_eq!(headsign, "Colón");
+    assert_eq!(
+        (from.name.as_str(), to.name.as_str()),
+        ("Paiporta", "Colón")
+    );
+    let names: Vec<&str> = stops.iter().map(|s| s.stop.name.as_str()).collect();
+    assert_eq!(names, vec!["Paiporta", "Safranar", "Colón"]);
+    let times: Vec<i64> = stops.iter().map(|s| s.time).collect();
+    assert_eq!(times, vec![at(8, 0), at(8, 8), at(8, 14)]);
+}
+
+#[test]
+fn keeps_fewer_transfers_alternative() {
+    let trips = vec![
+        // Directo lento: Torrent 08:00 → Alameda 09:00.
+        (
+            "D".to_string(),
+            "1",
+            vec![("T", 480), ("X", 520), ("AL", 540)],
+        ),
+        // Con transbordo en Xàtiva: llega a las 08:40.
+        ("F1".to_string(), "2", vec![("T", 485), ("X", 500)]),
+        ("F2".to_string(), "3", vec![("X", 505), ("AL", 520)]),
+    ];
+    let got = plan_vlc(&trips, "T", "AL", at(7, 50), false);
+    assert_eq!(got.len(), 2, "{got:#?}");
+    let direct = got.iter().find(|j| j.transfers == 0).expect("directo");
+    let fast = got
+        .iter()
+        .find(|j| j.transfers == 1)
+        .expect("con transbordo");
+    assert_eq!((direct.departure, direct.arrival), (at(8, 0), at(9, 0)));
+    assert_eq!((fast.departure, fast.arrival), (at(8, 5), at(8, 40)));
+    // Transbordo en el mismo andén: sin tramo a pie.
+    assert_eq!(fast.legs.len(), 2);
+    // Orden por hora de salida.
+    assert_eq!(got[0].departure, at(8, 0));
+}
+
+#[test]
+fn arrive_by_returns_latest_departure() {
+    let got = plan_vlc(&line7(), "P", "C", at(9, 0), true);
+    assert!(!got.is_empty());
+    let first = &got[0];
+    assert!(first.arrival <= at(9, 0));
+    assert_eq!(first.departure, at(8, 40));
+    assert!(got.iter().all(|j| j.departure <= first.departure));
+    // Por llegada, de la más tardía a la más temprana.
+    assert!(got.windows(2).all(|w| w[0].arrival >= w[1].arrival));
+}
+
+#[test]
+fn plans_across_midnight() {
+    let trips = vec![(
+        "N".to_string(),
+        "7",
+        vec![("P", 24 * 60 + 10), ("C", 24 * 60 + 24)],
+    )];
+    let got = plan_vlc(&trips, "P", "C", at(23, 50), false);
+    let next = Date::new(2026, 12, 12).unwrap();
+    assert_eq!(got[0].departure, local_epoch(next, 0, 10));
+    assert_eq!(got[0].arrival, local_epoch(next, 0, 24));
+}
+
+#[test]
+fn combines_cercanias_and_metro_with_a_walk() {
+    let (_d, conn) = madrid();
+    let from = planner::search_places(&conn, "guadalajara", 5)
+        .unwrap()
+        .remove(0);
+    let to = planner::search_places(&conn, "pacifico", 5)
+        .unwrap()
+        .remove(0);
+    let got = planner::plan(&conn, &from.place, &to.place, at(6, 50), false, 5).unwrap();
+    let j = &got[0];
+    assert_eq!(j.transfers, 1, "{j:#?}");
+    assert_eq!(j.legs.len(), 3, "{j:#?}");
+    assert!(
+        matches!(&j.legs[0], Leg::Ride { feed_id, line, .. } if feed_id == "renfe-cercanias" && line == "C2")
+    );
+    let Leg::Walk {
+        from,
+        to,
+        seconds,
+        meters,
+    } = &j.legs[1]
+    else {
+        panic!("{:?}", j.legs[1]);
+    };
+    assert_eq!(
+        (from.stop_id.as_str(), to.stop_id.as_str()),
+        ("18001", "4_2")
+    );
+    assert!(*meters <= 300, "{meters}");
+    assert_eq!(*seconds, 300);
+    assert!(
+        matches!(&j.legs[2], Leg::Ride { feed_id, departure, .. } if feed_id == "crtm-metro" && *departure == at(8, 4))
+    );
+    assert_eq!((j.departure, j.arrival), (at(7, 0), at(8, 7)));
+}
+
+#[test]
+fn frequency_legs_are_approximate() {
+    let freq = "trip_id,start_time,end_time,headway_secs\nM1,08:00:00,09:00:00,300\n";
+    let (_d, conn) = setup(&[("crtm-metro", metro_with("", &[("frequencies.txt", freq)]))]);
+    let got = planner::plan(
+        &conn,
+        &place("crtm-metro", "par_4_1"),
+        &place("crtm-metro", "par_4_3"),
+        at(8, 2),
+        false,
+        2,
+    )
+    .unwrap();
+    assert_eq!(got[0].departure, at(8, 5));
+    assert!(got.iter().all(|j| j.approximate));
+    assert!(rides(&got[0]).iter().all(|l| matches!(
+        l,
+        Leg::Ride {
+            approximate: true,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn untimed_trip_is_not_boarded_mid_route() {
+    // Todas las paradas a la misma hora y sin otro viaje del que copiar horas.
+    let trips = vec![(
+        "U".to_string(),
+        "7",
+        vec![("P", 490), ("S", 490), ("C", 490)],
+    )];
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&trips))]);
+    let untimed: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM untimed_trips WHERE trip_id = 'U'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(untimed, 1);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "S"),
+        &place("fgv-metrovalencia", "C"),
+        at(8, 0),
+        false,
+        5,
+    );
+    assert!(matches!(got, Err(CoreError::NotFound { .. })), "{got:?}");
+}
+
+#[test]
+fn line_without_trips_adds_a_notice() {
+    let line3 = "4__3___,A,3,Villaverde Alto - Moncloa,1,FFE114\n";
+    let (_d, conn) = setup(&[("crtm-metro", metro_with(line3, &[]))]);
+    conn.execute(
+        "INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
+         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_3')",
+        [],
+    )
+    .unwrap();
+    let got = planner::plan(
+        &conn,
+        &place("crtm-metro", "par_4_1"),
+        &place("crtm-metro", "par_4_3"),
+        at(7, 55),
+        false,
+        5,
+    )
+    .unwrap();
+    assert!(
+        got[0]
+            .notices
+            .iter()
+            .any(|n| n.starts_with("La línea 3 no tiene horarios")),
+        "{:?}",
+        got[0].notices
+    );
+}
+
+#[test]
+fn same_place_is_an_error() {
+    let (_d, conn) = madrid();
+    let sol = planner::search_places(&conn, "sol", 5).unwrap().remove(0);
+    let got = planner::plan(&conn, &sol.place, &sol.place, at(8, 0), false, 5);
+    assert!(
+        matches!(&got, Err(CoreError::Data { msg }) if msg == "El origen y el destino son el mismo lugar"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn date_outside_window_is_an_error() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    let later = local_epoch(Date::new(2026, 12, 20).unwrap(), 8, 0);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "P"),
+        &place("fgv-metrovalencia", "C"),
+        later,
+        false,
+        5,
+    );
+    assert!(
+        matches!(&got, Err(CoreError::Data { msg }) if msg == "Descarga horarios para ese día en Datos"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn unknown_stop_is_not_found() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "P"),
+        &place("fgv-metrovalencia", "no-existe"),
+        at(8, 0),
+        false,
+        5,
+    );
+    assert!(matches!(got, Err(CoreError::NotFound { .. })), "{got:?}");
+}
+
+#[test]
+fn no_trips_in_two_hours_is_not_found() {
+    let got = {
+        let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+        planner::plan(
+            &conn,
+            &place("fgv-metrovalencia", "P"),
+            &place("fgv-metrovalencia", "C"),
+            at(12, 0),
+            false,
+            5,
+        )
+    };
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if msg == "No hay trayectos en las próximas 2 horas"),
+        "{got:?}"
+    );
 }
