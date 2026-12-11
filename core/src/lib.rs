@@ -20,6 +20,7 @@ pub mod import;
 pub mod itineraries;
 pub mod lines;
 pub mod model;
+pub mod planner;
 pub mod queries;
 pub mod realtime;
 pub mod text;

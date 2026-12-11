@@ -1,0 +1,228 @@
+//! Búsqueda de lugares: estaciones de varias redes del planificador agrupadas.
+
+use std::collections::HashSet;
+
+use rusqlite::{Connection, params};
+
+use super::{PLANNER_FEEDS, PlaceHit, PlaceRef, PlaceStop};
+use crate::error::{CoreError, Result};
+use crate::lines::{TransferLine, bbox};
+use crate::queries::{feed_mode, haversine_m, natural_key, placeholders, words_condition};
+use crate::text::{normalize, search_words};
+
+/// Distancia máxima entre estaciones de un mismo lugar.
+const GROUP_RADIUS_M: f64 = 300.0;
+
+/// Estación visible (sin padre o con un padre que no está en el feed).
+const STATION: &str = "s.location_type IN (0, 1)
+    AND (s.parent IS NULL OR s.parent = ''
+         OR NOT EXISTS (SELECT 1 FROM stops p WHERE p.feed = s.feed AND p.stop_id = s.parent))";
+
+#[derive(Debug, Clone)]
+struct Station {
+    feed: String,
+    stop_id: String,
+    name: String,
+    norm: String,
+    lat: f64,
+    lon: f64,
+}
+
+fn feeds_in(first: usize) -> String {
+    placeholders(PLANNER_FEEDS.len(), first)
+}
+
+/// Lugares cuyo nombre coincide con `query`, uniendo estaciones cercanas de otras redes.
+pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<PlaceHit>> {
+    let q = normalize(query);
+    let words = search_words(query);
+    if words.is_empty() || limit == 0 {
+        return Ok(vec![]);
+    }
+    let n = PLANNER_FEEDS.len();
+    let first_word = 3 + n;
+    let all_words = words_condition("s.norm", first_word, words.len());
+    let sql = format!(
+        "SELECT s.feed, s.stop_id, s.name, s.norm, s.lat, s.lon FROM stops s
+         WHERE s.feed IN ({feeds}) AND (({all_words}) OR s.norm LIKE '%' || ?1 || '%')
+           AND s.lat IS NOT NULL AND s.lon IS NOT NULL AND {STATION}
+         ORDER BY (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name), s.feed
+         LIMIT ?2",
+        feeds = feeds_in(3),
+    );
+    let fetch = i64::from(limit).saturating_mul(4);
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&q, &fetch];
+    args.extend(PLANNER_FEEDS.iter().map(|f| f as &dyn rusqlite::ToSql));
+    args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
+    let mut st = conn.prepare(&sql)?;
+    let candidates: Vec<Station> = st
+        .query_map(args.as_slice(), row_to_station)?
+        .collect::<rusqlite::Result<_>>()?;
+
+    let mut used: HashSet<(String, String)> = HashSet::new();
+    let mut out = Vec::new();
+    for c in candidates {
+        if out.len() >= limit as usize {
+            break;
+        }
+        if used.contains(&(c.feed.clone(), c.stop_id.clone())) {
+            continue;
+        }
+        let mut group = vec![c.clone()];
+        for other in neighbours(conn, &c)? {
+            if (other.feed != c.feed || other.stop_id != c.stop_id)
+                && same_place(&c.norm, &other.norm)
+                && !used.contains(&(other.feed.clone(), other.stop_id.clone()))
+                && !group
+                    .iter()
+                    .any(|g| g.feed == other.feed && g.stop_id == other.stop_id)
+            {
+                group.push(other);
+            }
+        }
+        for g in &group {
+            used.insert((g.feed.clone(), g.stop_id.clone()));
+        }
+        out.push(hit(conn, &group)?);
+    }
+    Ok(out)
+}
+
+/// Estaciones del planificador a menos de [`GROUP_RADIUS_M`] de `s`.
+fn neighbours(conn: &Connection, s: &Station) -> Result<Vec<Station>> {
+    let (dlat, dlon) = bbox(s.lat, GROUP_RADIUS_M);
+    let sql = format!(
+        "SELECT s.feed, s.stop_id, s.name, s.norm, s.lat, s.lon FROM stops s
+         WHERE s.feed IN ({feeds}) AND s.lat BETWEEN ?1 AND ?2 AND s.lon BETWEEN ?3 AND ?4
+           AND {STATION}
+         ORDER BY s.feed, s.stop_id",
+        feeds = feeds_in(5),
+    );
+    let mut st = conn.prepare_cached(&sql)?;
+    let (a, b, c, d) = (s.lat - dlat, s.lat + dlat, s.lon - dlon, s.lon + dlon);
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&a, &b, &c, &d];
+    args.extend(PLANNER_FEEDS.iter().map(|f| f as &dyn rusqlite::ToSql));
+    let rows: Vec<Station> = st
+        .query_map(args.as_slice(), row_to_station)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows
+        .into_iter()
+        .filter(|o| haversine_m(s.lat, s.lon, o.lat, o.lon) <= GROUP_RADIUS_M)
+        .collect())
+}
+
+/// Mismo nombre, o todas las palabras de uno están en el otro («Atocha» y «Atocha Renfe»).
+fn same_place(a: &str, b: &str) -> bool {
+    if a == b {
+        return true;
+    }
+    let wa: Vec<&str> = a.split_whitespace().collect();
+    let wb: Vec<&str> = b.split_whitespace().collect();
+    let (short, long) = if wa.len() <= wb.len() {
+        (wa, wb)
+    } else {
+        (wb, wa)
+    };
+    !short.is_empty() && short.iter().all(|w| long.contains(w))
+}
+
+fn row_to_station(r: &rusqlite::Row<'_>) -> rusqlite::Result<Station> {
+    Ok(Station {
+        feed: r.get(0)?,
+        stop_id: r.get(1)?,
+        name: r.get(2)?,
+        norm: r.get(3)?,
+        lat: r.get(4)?,
+        lon: r.get(5)?,
+    })
+}
+
+fn hit(conn: &Connection, group: &[Station]) -> Result<PlaceHit> {
+    let first = &group[0];
+    let name = group
+        .iter()
+        .map(|g| g.name.as_str())
+        .min_by_key(|n| n.chars().count())
+        .unwrap_or(&first.name)
+        .to_string();
+    let mut lines: Vec<TransferLine> = vec![];
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut st = conn.prepare_cached(
+        "SELECT DISTINCT r.short_name, r.long_name, r.color, r.text_color FROM stops s
+         JOIN stop_routes sr ON sr.feed = s.feed AND sr.stop_id = s.stop_id
+         JOIN routes r ON r.feed = sr.feed AND r.route_id = sr.route_id
+         WHERE s.feed = ?1 AND (s.stop_id = ?2 OR s.parent = ?2)",
+    )?;
+    for g in group {
+        let rows = st.query_map(params![g.feed, g.stop_id], |r| {
+            let short: Option<String> = r.get(0)?;
+            let long: Option<String> = r.get(1)?;
+            Ok(TransferLine {
+                feed_id: g.feed.clone(),
+                short_name: short
+                    .filter(|s| !s.trim().is_empty())
+                    .or(long)
+                    .unwrap_or_default(),
+                color: r.get(2)?,
+                text_color: r.get(3)?,
+                mode: feed_mode(&g.feed),
+            })
+        })?;
+        for l in rows {
+            let l = l?;
+            if seen.insert((l.feed_id.clone(), l.short_name.clone())) {
+                lines.push(l);
+            }
+        }
+    }
+    lines.sort_by(|a, b| {
+        (a.mode as u8, &a.feed_id, natural_key(&a.short_name)).cmp(&(
+            b.mode as u8,
+            &b.feed_id,
+            natural_key(&b.short_name),
+        ))
+    });
+    Ok(PlaceHit {
+        name,
+        place: PlaceRef {
+            stops: group
+                .iter()
+                .map(|g| PlaceStop {
+                    feed_id: g.feed.clone(),
+                    stop_id: g.stop_id.clone(),
+                })
+                .collect(),
+        },
+        lines,
+        lat: first.lat,
+        lon: first.lon,
+    })
+}
+
+/// Paradas con hora de un lugar: cada estación y sus andenes (`location_type` 0).
+pub fn resolve(conn: &Connection, place: &PlaceRef) -> Result<Vec<(String, String)>> {
+    if place.stops.is_empty() {
+        return Err(CoreError::not_found("lugar vacío"));
+    }
+    let mut out: Vec<(String, String)> = vec![];
+    let mut kind =
+        conn.prepare_cached("SELECT location_type FROM stops WHERE feed = ?1 AND stop_id = ?2")?;
+    let mut children = conn.prepare_cached(
+        "SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2 AND location_type = 0
+         ORDER BY stop_id",
+    )?;
+    for p in &place.stops {
+        let lt: i64 = kind
+            .query_row(params![p.feed_id, p.stop_id], |r| r.get(0))
+            .map_err(|_| CoreError::not_found(format!("estación {}", p.stop_id)))?;
+        if lt == 0 {
+            out.push((p.feed_id.clone(), p.stop_id.clone()));
+        }
+        for c in children.query_map(params![p.feed_id, p.stop_id], |r| r.get::<_, String>(0))? {
+            out.push((p.feed_id.clone(), c?));
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
