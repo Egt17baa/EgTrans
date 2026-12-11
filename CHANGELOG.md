@@ -1,6 +1,6 @@
 # Cambios
 
-## Sin publicar
+## v0.2.1 — 11/12/2026
 
 ### Correcciones
 - **Estaciones sin salidas**: Carabanchel, Laguna, Carpetana, Conde de Casal,
