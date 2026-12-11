@@ -202,7 +202,7 @@ fn hit(conn: &Connection, group: &[Station]) -> Result<PlaceHit> {
 /// Paradas con hora de un lugar: cada estación y sus andenes (`location_type` 0).
 pub fn resolve(conn: &Connection, place: &PlaceRef) -> Result<Vec<(String, String)>> {
     if place.stops.is_empty() {
-        return Err(CoreError::not_found("lugar vacío"));
+        return Err(CoreError::not_found("Elige el origen y el destino"));
     }
     let mut out: Vec<(String, String)> = vec![];
     let mut kind =
@@ -214,7 +214,12 @@ pub fn resolve(conn: &Connection, place: &PlaceRef) -> Result<Vec<(String, Strin
     for p in &place.stops {
         let lt: i64 = kind
             .query_row(params![p.feed_id, p.stop_id], |r| r.get(0))
-            .map_err(|_| CoreError::not_found(format!("estación {}", p.stop_id)))?;
+            .map_err(|_| {
+                CoreError::not_found(format!(
+                    "La estación {} ya no está en los horarios descargados; búscala de nuevo",
+                    p.stop_id
+                ))
+            })?;
         if lt == 0 {
             out.push((p.feed_id.clone(), p.stop_id.clone()));
         }

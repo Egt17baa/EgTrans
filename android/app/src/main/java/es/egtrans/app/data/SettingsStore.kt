@@ -54,6 +54,7 @@ class SettingsStore(private val context: Context) {
         val glassStyle = stringPreferencesKey("apariencia_estilo")
         val palette = stringPreferencesKey("apariencia_paleta")
         val customSeed = stringPreferencesKey("apariencia_color")
+        val recentTrips = stringPreferencesKey("planificador_recientes")
 
         /** Secretos guardados que no se han podido descifrar y hay que volver a pedir. */
         val unreadable = stringSetPreferencesKey("secretos_ilegibles")
@@ -79,6 +80,15 @@ class SettingsStore(private val context: Context) {
     val tmbAppId: Flow<String> = data.map { it[K.tmbAppId].orEmpty() }
     val hasTmbCredentials: Flow<Boolean> = data.map { !it[K.tmbAppId].isNullOrBlank() && it[Secret.TMB_APP_KEY.key] != null }
     val daysAhead: Flow<Int> = data.map { it[K.daysAhead] ?: 3 }
+
+    /** Trayectos buscados hace poco en el planificador (el último, primero). */
+    val recentTrips: Flow<List<RecentTrip>> = data.map { RecentTrips.decode(it[K.recentTrips].orEmpty()) }
+
+    suspend fun addRecentTrip(t: RecentTrip) {
+        context.dataStore.edit {
+            it[K.recentTrips] = RecentTrips.encode(RecentTrips.add(RecentTrips.decode(it[K.recentTrips].orEmpty()), t))
+        }
+    }
 
     /** Llegadas en tiempo real del CRTM (activado por defecto). */
     val crtmRealtime: Flow<Boolean> = data.map { it[K.crtmRealtime] ?: true }

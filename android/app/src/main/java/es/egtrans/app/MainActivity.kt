@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Settings
@@ -38,6 +39,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import es.egtrans.app.ui.lines.LineScreen
 import es.egtrans.app.ui.lines.LinesScreen
+import es.egtrans.app.ui.planner.PlannerScreen
+import es.egtrans.app.ui.planner.PlannerViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import es.egtrans.app.ui.live.LiveScreen
 import es.egtrans.app.ui.settings.AppearanceScreen
 import es.egtrans.app.ui.settings.DataScreen
@@ -88,6 +94,7 @@ private data class Tab(val route: String, val label: String, val icon: androidx.
 private val tabs = listOf(
     Tab("live", "En directo", Icons.Filled.Train),
     Tab("lines", "Líneas", Icons.Filled.Route),
+    Tab("planner", "Planificador", Icons.Filled.AltRoute),
     Tab("stops", "Paradas", Icons.Filled.Place),
     Tab("data", "Datos", Icons.Filled.Settings),
 )
@@ -160,6 +167,11 @@ private fun AppRoot(app: EgTransApp) {
                     onBack = { nav.popBackStack() },
                     onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) },
                 )
+            }
+            composable("planner") {
+                // El estado vive con la entrada de la pestaña: se conserva al abrir una parada y volver.
+                val vm: PlannerViewModel = viewModel(factory = viewModelFactory { initializer { PlannerViewModel(app.repository, app.settings) } })
+                PlannerScreen(vm, onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) }, onGoToData = { nav.navigate("data") })
             }
             composable("stops") {
                 StopsScreen(app.repository, app.settings, onOpenStop = { f, s -> nav.navigate(Routes.stop(f, s)) }, onGoToData = { nav.navigate("data") })

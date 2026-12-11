@@ -14,6 +14,9 @@ import uniffi.egtrans_core.Departure
 import uniffi.egtrans_core.EgTrans
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.ImportStats
+import uniffi.egtrans_core.Journey
+import uniffi.egtrans_core.PlaceHit
+import uniffi.egtrans_core.PlaceRef
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LineInfo
 import uniffi.egtrans_core.LineStopMatch
@@ -75,6 +78,11 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         withContext(io) { core.linesThroughStops(feedId, query) }
 
     suspend fun lineDetails(feedId: String, lineId: String): LineDetails = withContext(io) { core.lineDetails(feedId, lineId) }
+
+    suspend fun searchPlaces(query: String): List<PlaceHit> = withContext(io) { core.searchPlaces(query, 20u) }
+
+    suspend fun planJourneys(origin: PlaceRef, destination: PlaceRef, timeEpoch: Long, arriveBy: Boolean): List<Journey> =
+        withContext(io) { core.planJourneys(origin, destination, timeEpoch, arriveBy, 5u) }
 
     suspend fun trip(feedId: String, tripId: String, serviceDate: Long?): TripDetails =
         withContext(io) { core.tripDetails(feedId, tripId, serviceDate) }
