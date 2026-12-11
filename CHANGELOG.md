@@ -1,6 +1,16 @@
 # Cambios
 
-## v0.4.0 — Sin publicar
+## v0.4.1 — Sin publicar
+
+### Arreglos
+- **Buscador de Líneas:** ahora también busca por estación. Por ejemplo,
+  «Puente Alcocer» muestra la C5, con el aviso «Pasa por Puente Alcocer».
+- **Búsqueda por palabras** en Líneas y en Paradas: no hace falta escribir el
+  nombre exacto. Se ignoran «de», «la», «del»… y basta con el principio de
+  cada palabra: «puente de al» encuentra Puente Alcocer y «martin arev»
+  encuentra Doctor Martín Arévalo.
+
+## v0.4.0 — 11/12/2026
 
 ### Novedades
 - **Tiempo real del CRTM** en la pantalla de cada parada: próximas llegadas

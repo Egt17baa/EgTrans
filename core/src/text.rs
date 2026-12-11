@@ -28,6 +28,38 @@ pub fn normalize(s: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// Palabras que no cuentan al buscar («Puente de Alcocer» encuentra «Puente Alcocer»).
+const FILLER: [&str; 9] = ["de", "del", "la", "las", "los", "el", "y", "a", "en"];
+/// Como mucho tantas palabras por búsqueda.
+const MAX_WORDS: usize = 8;
+
+/// Palabras de una búsqueda, normalizadas y sin las de relleno (salvo que solo haya esas).
+pub fn search_words(query: &str) -> Vec<String> {
+    let all: Vec<String> = normalize(query)
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let kept: Vec<String> = all
+        .iter()
+        .filter(|w| !FILLER.contains(&w.as_str()))
+        .cloned()
+        .collect();
+    let mut words = if kept.is_empty() { all } else { kept };
+    words.truncate(MAX_WORDS);
+    words
+}
+
+/// Si cada palabra buscada es el principio de alguna palabra del nombre ya normalizado.
+pub fn matches_words(normalized_name: &str, words: &[String]) -> bool {
+    !words.is_empty()
+        && words.iter().all(|w| {
+            normalized_name
+                .split(' ')
+                .any(|n| n.starts_with(w.as_str()))
+        })
+}
+
 /// Pone en formato título los nombres que algunos feeds dan en MAYÚSCULAS.
 pub fn pretty_name(s: &str) -> String {
     let s = s.trim();
@@ -63,6 +95,23 @@ mod tests {
         assert_eq!(normalize("  Atocha-Cercanías  "), "atocha cercanias");
         assert_eq!(normalize("ALCALÁ DE HENARES"), "alcala de henares");
         assert_eq!(normalize("Logroño"), "logrono");
+    }
+
+    #[test]
+    fn search_words_skip_filler_words() {
+        assert_eq!(search_words("Puente de Al"), ["puente", "al"]);
+        assert_eq!(search_words("  Atocha-Cercanías "), ["atocha", "cercanias"]);
+        // Si solo hay palabras de relleno, se buscan tal cual.
+        assert_eq!(search_words("de la"), ["de", "la"]);
+        assert!(search_words("  ").is_empty());
+    }
+
+    #[test]
+    fn matches_every_word_anywhere() {
+        let w = search_words("puente de al");
+        assert!(matches_words("puente alcocer", &w));
+        assert!(!matches_words("puente de vallecas", &w));
+        assert!(matches_words("alcocer puente", &w));
     }
 
     #[test]

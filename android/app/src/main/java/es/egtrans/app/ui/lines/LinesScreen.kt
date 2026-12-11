@@ -39,10 +39,12 @@ import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.EmptyState
 import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.modeIcon
-import es.egtrans.app.ui.text.normalizeForSearch
+import es.egtrans.app.ui.text.searchWords
 import es.egtrans.app.ui.theme.glassRow
+import kotlinx.coroutines.delay
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.LineInfo
+import uniffi.egtrans_core.LineStopMatch
 
 /** Orden de las redes en el selector: primero metro y tren, luego autobuses. */
 private val NETWORK_ORDER = listOf(
@@ -91,12 +93,15 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
         loading = false
     }
 
-    val shown = remember(lines, filter) {
-        val q = normalizeForSearch(filter)
-        if (q.isEmpty()) lines else lines.filter { l ->
-            normalizeForSearch(listOfNotNull(l.shortName, l.longName, l.section).joinToString(" ")).contains(q)
-        }
+    // Líneas que pasan por una estación con ese nombre («puente alc» → C5).
+    var through by remember { mutableStateOf<List<LineStopMatch>>(emptyList()) }
+    LaunchedEffect(feed?.id, feed?.installed, filter) {
+        through = emptyList()
+        if (feed == null || !feed.installed || searchWords(filter).isEmpty()) return@LaunchedEffect
+        delay(250) // espera a que se deje de escribir
+        through = runCatching { repo.linesThroughStops(feed.id, filter) }.getOrDefault(emptyList())
     }
+    val shown = remember(lines, filter, through) { filterLines(lines, filter, through) }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Líneas") })
@@ -146,7 +151,7 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
                 }
                 LazyColumn(Modifier.fillMaxSize()) {
                     var lastSection: String? = null
-                    shown.forEach { l ->
+                    shown.forEach { (l, via) ->
                         if (l.section.isNotEmpty() && l.section != lastSection) {
                             val section = l.section
                             item(key = "section:$section") {
@@ -159,7 +164,7 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
                             }
                         }
                         lastSection = l.section
-                        item(key = "line:${l.lineId}") { LineRow(l) { onOpenLine(l.feedId, l.lineId) } }
+                        item(key = "line:${l.lineId}") { LineRow(l, via) { onOpenLine(l.feedId, l.lineId) } }
                     }
                 }
             }
@@ -168,14 +173,21 @@ fun LinesScreen(repo: Repository, onOpenLine: (String, String) -> Unit, onGoToDa
 }
 
 @Composable
-private fun LineRow(l: LineInfo, onClick: () -> Unit) {
+private fun LineRow(l: LineInfo, via: String?, onClick: () -> Unit) {
     ListItem(
         modifier = Modifier.glassRow().clickable(onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         leadingContent = { LineBadge(l.shortName, l.color, l.textColor) },
         headlineContent = { Text(l.longName ?: l.shortName, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        supportingContent = if (l.hasSchedule) null else {
-            { Text("Sin viajes en los datos oficiales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary) }
+        supportingContent = if (l.hasSchedule && via == null) null else {
+            {
+                Column {
+                    via?.let { Text("Pasa por $it", style = MaterialTheme.typography.labelMedium) }
+                    if (!l.hasSchedule) {
+                        Text("Sin viajes en los datos oficiales", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                    }
+                }
+            }
         },
     )
 }

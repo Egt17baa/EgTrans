@@ -16,6 +16,7 @@ import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.ImportStats
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LineInfo
+import uniffi.egtrans_core.LineStopMatch
 import uniffi.egtrans_core.LiveTrain
 import uniffi.egtrans_core.RailNetwork
 import uniffi.egtrans_core.ServiceAlert
@@ -68,6 +69,9 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         withContext(io) { core.departures(feedId, stopId, 40u, 180u) }
 
     suspend fun lines(feedId: String): List<LineInfo> = withContext(io) { core.lines(feedId) }
+
+    suspend fun linesThroughStops(feedId: String, query: String): List<LineStopMatch> =
+        withContext(io) { core.linesThroughStops(feedId, query) }
 
     suspend fun lineDetails(feedId: String, lineId: String): LineDetails = withContext(io) { core.lineDetails(feedId, lineId) }
 
