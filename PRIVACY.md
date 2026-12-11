@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 11/12/2026 · Versión 3
+Fecha: 11/12/2026 · Versión 4
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -25,6 +25,10 @@ visita web:
 - Renfe (`ssl.renfe.com`, `gtfsrt.renfe.com`): horarios y tiempo real.
 - Consorcio Regional de Transportes de Madrid (`crtm.maps.arcgis.com`, alojado
   por Esri): horarios.
+- Consorcio Regional de Transportes de Madrid (`services5.arcgis.com`, alojado
+  por Esri): al actualizar Metro, el recorrido de las líneas que los horarios
+  oficiales publican sin viajes (hoy, la línea 3). Recibe solo el identificador
+  de esas líneas y estaciones.
 - Consorcio Regional de Transportes de Madrid (`www.crtm.es`): tiempo real de
   la parada que tienes abierta, al abrirla y cada 30 segundos mientras está en
   pantalla. Recibe el código de esa parada. Se puede desactivar.

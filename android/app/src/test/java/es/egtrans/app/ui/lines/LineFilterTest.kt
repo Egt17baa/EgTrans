@@ -8,7 +8,7 @@ import uniffi.egtrans_core.TransportMode
 
 class LineFilterTest {
     private fun line(id: String, short: String, long: String) =
-        LineInfo("renfe-cercanias", id, "Madrid", short, long, null, null, TransportMode.CERCANIAS, true)
+        LineInfo("renfe-cercanias", id, "Madrid", short, long, null, null, TransportMode.CERCANIAS, true, false)
 
     private val c5 = line("10|C5", "C5", "Móstoles-El Soto ⇄ Humanes")
     private val c3 = line("10|C3", "C3", "El Escorial ⇄ Aranjuez")

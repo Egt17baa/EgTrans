@@ -2,6 +2,7 @@
 
 use std::io::{Cursor, Write};
 
+use egtrans_core::itineraries::{self, ItineraryStop, StationInfo};
 use egtrans_core::{db, import::import_zip, lines, queries, timeutil::Date};
 use zip::write::SimpleFileOptions;
 
@@ -38,7 +39,11 @@ fn metro() -> Vec<u8> {
              q2,Pacifico,40.4012,-3.6748,0,\n\
              E3,Oporto,40.3880,-3.7310,1,\n\
              p3,Oporto,40.3880,-3.7310,0,E3\n\
-             z,Sol,40.4168,-3.7035,0,\n",
+             z,Sol,40.4168,-3.7035,0,\n\
+             est_90_58,PUERTA DEL SOL,40.4169,-3.7036,1,\n\
+             par_4_48,SOL,40.4168,-3.7035,0,est_90_58\n\
+             par_4_43,LEGAZPI,40.3912,-3.6951,0,\n\
+             est_4_43,LEGAZPI,40.3912,-3.6951,1,\n",
         ),
         (
             "routes.txt",
@@ -259,5 +264,214 @@ fn finds_lines_through_a_station() {
         lines::lines_through_stops(&conn, "crtm-metro", " ")
             .unwrap()
             .is_empty()
+    );
+}
+
+/// Itinerario de la línea 3 tal como lo publica el CRTM (simplificado).
+fn l3_itinerary() -> (Vec<ItineraryStop>, Vec<StationInfo>) {
+    let stop = |it: &str, dir: i64, seq: i64, station: &str, name: &str| ItineraryStop {
+        route_id: "L3".into(),
+        itinerary: it.into(),
+        direction: dir,
+        seq,
+        station: station.into(),
+        name: name.into(),
+    };
+    let rows = vec![
+        stop("L3_1", 1, 1, "4_349", "El Casar"),
+        stop("L3_1", 1, 2, "4_43", "Legazpi"),
+        stop("L3_1", 1, 3, "4_48", "Sol"),
+        stop("L3_2", 2, 1, "4_48", "Sol"),
+        stop("L3_2", 2, 2, "4_43", "Legazpi"),
+        stop("L3_2", 2, 3, "4_349", "El Casar"),
+    ];
+    let stations = vec![StationInfo {
+        station: "4_349".into(),
+        name: "El Casar".into(),
+        lat: 40.3185,
+        lon: -3.7095,
+    }];
+    (rows, stations)
+}
+
+#[test]
+fn line_without_trips_uses_crtm_itinerary() {
+    let (_d, conn) = setup();
+    assert_eq!(
+        itineraries::routes_without_trips(&conn, "crtm-metro").unwrap(),
+        ["L3"]
+    );
+    let (rows, stations) = l3_itinerary();
+    assert_eq!(
+        itineraries::missing_stations(&conn, "crtm-metro", &rows).unwrap(),
+        ["4_349"],
+        "El Casar no está en el GTFS"
+    );
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+
+    let l3 = lines::lines(&conn, "crtm-metro")
+        .unwrap()
+        .into_iter()
+        .find(|l| l.line_id == "L3")
+        .unwrap();
+    assert!(!l3.has_schedule && l3.has_itinerary);
+    assert_eq!(l3.long_name.as_deref(), Some("El Casar - Sol"));
+
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    assert_eq!(d.patterns.len(), 2);
+    let ida = &d.patterns[0];
+    let names: Vec<&str> = ida.stops.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["El Casar", "Legazpi", "Puerta del Sol"]);
+    assert_eq!(ida.trips, 0);
+    let ids: Vec<&str> = ida.stops.iter().map(|s| s.stop_id.as_str()).collect();
+    assert_eq!(ids, ["par_4_349", "est_4_43", "est_90_58"]);
+    assert_eq!(ida.stops[0].lat, Some(40.3185));
+    assert_eq!(
+        (
+            d.patterns[1].origin.as_str(),
+            d.patterns[1].destination.as_str()
+        ),
+        ("Puerta del Sol", "El Casar")
+    );
+
+    // La línea 3 aparece como transbordo en Sol (línea 1) y en la búsqueda por estación.
+    let l1 = lines::line_details(&conn, "crtm-metro", "L1").unwrap();
+    let sol = l1.patterns[0].stops.last().unwrap();
+    assert!(sol.transfers.iter().any(|t| t.short_name == "3"));
+    let found = lines::lines_through_stops(&conn, "crtm-metro", "el casar").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].line_id, "L3");
+}
+
+#[test]
+fn itinerary_survives_a_reimport_when_restored() {
+    let (_d, mut conn) = setup();
+    let (rows, stations) = l3_itinerary();
+    itineraries::store(&conn, "crtm-metro", &rows, &stations).unwrap();
+    let (saved_rows, saved_stations) = itineraries::load(&conn, "crtm-metro").unwrap();
+    assert_eq!(saved_rows.len(), 6);
+
+    let quiet = |_: &str, _: u64, _: u64| {};
+    let today = Date::new(2026, 12, 10).unwrap();
+    import_zip(
+        &mut conn,
+        "crtm-metro",
+        Cursor::new(metro()),
+        today,
+        3,
+        &quiet,
+    )
+    .unwrap();
+    assert!(
+        lines::line_details(&conn, "crtm-metro", "L3")
+            .unwrap()
+            .patterns
+            .is_empty(),
+        "la importación borra el itinerario con el feed"
+    );
+    itineraries::store(&conn, "crtm-metro", &saved_rows, &saved_stations).unwrap();
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    assert_eq!(d.patterns[0].stops[0].name, "El Casar");
+}
+
+#[test]
+fn itinerary_never_replaces_real_trips() {
+    let (_d, conn) = setup();
+    let mut rows = l3_itinerary().0;
+    for r in &mut rows {
+        r.route_id = "L1".into();
+    }
+    itineraries::store(&conn, "crtm-metro", &rows, &[]).unwrap();
+    let d = lines::line_details(&conn, "crtm-metro", "L1").unwrap();
+    assert_eq!(d.patterns.len(), 1);
+    assert_eq!(d.patterns[0].trips, 1);
+}
+
+fn crtm_answer(url: &str) -> egtrans_core::error::Result<serde_json::Value> {
+    let row = |it: &str, dir: i64, seq: i64, st: &str, name: &str| {
+        serde_json::json!({"attributes": {"IDFLINEA": "L3", "IDFITINERARIO": it, "SENTIDO": dir.to_string(),
+            "NUMEROORDEN": seq, "IDFESTACION": st, "DENOMINACION": name, "FECHAFIN": null}})
+    };
+    if url.contains("/FeatureServer/5/") {
+        assert!(
+            url.contains("%27L3%27"),
+            "solo se piden las líneas sin viajes"
+        );
+        Ok(serde_json::json!({"features": [
+            row("L3_1", 1, 1, "4_349", "EL CASAR"), row("L3_1", 1, 2, "4_48", "SOL"),
+            row("L3_2", 2, 1, "4_48", "SOL"), row("L3_2", 2, 2, "4_349", "EL CASAR"),
+        ]}))
+    } else {
+        assert!(
+            url.contains("%274_349%27"),
+            "solo se piden las estaciones que faltan"
+        );
+        Ok(
+            serde_json::json!({"features": [{"attributes": {"IDESTACION": "4_349",
+            "DENOMINACION": "EL CASAR"}, "geometry": {"x": -3.7095, "y": 40.3185}}]}),
+        )
+    }
+}
+
+#[test]
+fn refresh_downloads_itineraries_of_lines_without_trips() {
+    let (_d, conn) = setup();
+    let out = itineraries::refresh(&conn, "crtm-metro", Default::default(), &crtm_answer).unwrap();
+    assert_eq!(out, itineraries::Refresh::Downloaded(4));
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    let names: Vec<&str> = d.patterns[0]
+        .stops
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(names, ["El Casar", "Puerta del Sol"]);
+    assert_eq!(d.patterns[0].stops[0].lat, Some(40.3185));
+}
+
+#[test]
+fn refresh_keeps_previous_itinerary_when_offline() {
+    let (_d, conn) = setup();
+    let previous = l3_itinerary();
+    let offline = |_: &str| -> egtrans_core::error::Result<serde_json::Value> {
+        Err(egtrans_core::CoreError::Network {
+            msg: "sin red".into(),
+        })
+    };
+    let out = itineraries::refresh(&conn, "crtm-metro", previous, &offline).unwrap();
+    assert_eq!(out, itineraries::Refresh::Restored);
+    let d = lines::line_details(&conn, "crtm-metro", "L3").unwrap();
+    assert_eq!(d.patterns[0].stops[0].name, "El Casar");
+}
+
+#[test]
+fn refresh_skips_the_download_when_every_line_has_trips() {
+    let (_d, conn) = setup();
+    conn.execute(
+        "DELETE FROM routes WHERE feed = 'crtm-metro' AND route_id = 'L3'",
+        [],
+    )
+    .unwrap();
+    let never = |_: &str| -> egtrans_core::error::Result<serde_json::Value> {
+        panic!("no debe descargar nada")
+    };
+    let out = itineraries::refresh(&conn, "crtm-metro", Default::default(), &never).unwrap();
+    assert_eq!(out, itineraries::Refresh::NotNeeded);
+}
+
+#[test]
+fn interchange_station_uses_a_platform_code_for_crtm_realtime() {
+    let (_d, conn) = setup();
+    // El CRTM no acepta los códigos de intercambiador (90_…): se usa el de un andén.
+    assert_eq!(
+        egtrans_core::crtm::station_code(&conn, "crtm-metro", "est_90_58").unwrap(),
+        Some("4_48".to_string())
+    );
+    assert_eq!(
+        egtrans_core::crtm::station_code(&conn, "crtm-metro", "est_4_43").unwrap(),
+        Some("4_43".to_string())
+    );
+    assert_eq!(
+        egtrans_core::crtm::station_code(&conn, "crtm-metro", "E1").unwrap(),
+        None
     );
 }

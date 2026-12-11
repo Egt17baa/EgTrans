@@ -89,6 +89,17 @@ CREATE TABLE IF NOT EXISTS stop_routes(
     route_id TEXT NOT NULL,
     PRIMARY KEY(feed, stop_id, route_id)
 ) WITHOUT ROWID;
+-- Recorrido (sin horarios) de las líneas que el GTFS publica sin viajes, tomado
+-- de los itinerarios de los datos abiertos del CRTM.
+CREATE TABLE IF NOT EXISTS line_itineraries(
+    feed TEXT NOT NULL,
+    route_id TEXT NOT NULL,
+    itinerary TEXT NOT NULL,
+    direction INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    stop_id TEXT NOT NULL,
+    PRIMARY KEY(feed, route_id, itinerary, seq)
+) WITHOUT ROWID;
 "#;
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -108,6 +119,7 @@ pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
         "frequencies",
         "untimed_trips",
         "stop_routes",
+        "line_itineraries",
         "feeds",
     ] {
         conn.execute(&format!("DELETE FROM {table} WHERE feed = ?1"), [feed])?;

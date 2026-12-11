@@ -80,6 +80,24 @@ internal fun noTimetableMessage(operator: String?, outdated: Boolean): String = 
     append("Si la línea está en servicio, es un fallo de esos datos: aparecerá aquí en cuanto el operador los corrija y vuelvas a actualizar los datos en «Datos».")
 }
 
+/** Nota bajo una línea en la lista: nada si tiene horarios. */
+internal fun lineListNote(hasSchedule: Boolean, hasItinerary: Boolean): String? = when {
+    hasSchedule -> null
+    hasItinerary -> "Sin horarios oficiales · tiempo real en cada estación"
+    else -> "Sin viajes en los datos oficiales"
+}
+
+/**
+ * Aviso para una línea sin viajes en el horario oficial cuyo recorrido sale de los
+ * itinerarios del CRTM (p. ej. la línea 3 de Metro desde su ampliación a El Casar).
+ */
+internal fun itineraryNotice(operator: String?): String = buildString {
+    append("El horario oficial")
+    operator?.let { append(" de $it") }
+    append(" no publica horarios de esta línea. Su recorrido viene de los itinerarios que el CRTM publica en datos abiertos. ")
+    append("Toca una estación para ver el tiempo real del CRTM; puede faltar algún sentido.")
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LineScreen(
@@ -165,6 +183,14 @@ fun LineScreen(
                     onPointClick = { id -> if (id.startsWith("stop:")) onOpenStop(feedId, id.removePrefix("stop:")) },
                 )
             }
+        }
+        if (!d.line.hasSchedule) {
+            Text(
+                itineraryNotice(feed?.operator),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            )
         }
         Text(
             "${pattern.stops.size} paradas · ${pattern.stops.count { it.transfers.isNotEmpty() }} con transbordo · toca una parada para ver sus próximos trenes",

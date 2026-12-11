@@ -17,10 +17,14 @@ use crate::crtm::{self, CrtmArrival};
 const CRTM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// Las respuestas reales ocupan unos pocos KB.
 const CRTM_MAX_BYTES: u64 = 256 * 1024;
+/// Itinerarios de los datos abiertos del CRTM (la línea 3 ocupa unos 10 KB).
+const ITINERARY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+const ITINERARY_MAX_BYTES: u64 = 1024 * 1024;
 use crate::emt::{self, BusArrival, EmtCredentials, TokenCache};
 use crate::error::{CoreError, Result};
 use crate::http::Http;
 use crate::import::{self, ImportStats};
+use crate::itineraries;
 use crate::model::*;
 use crate::queries;
 use crate::realtime::{self, RtSnapshot};
@@ -215,8 +219,26 @@ impl EgTrans {
                 return Err(e);
             }
         }
+        // Recorridos guardados antes de importar, por si luego no se pueden descargar.
+        let previous = if feed_id == itineraries::METRO_FEED {
+            itineraries::load(&lock(&self.conn), &feed_id).unwrap_or_default()
+        } else {
+            Default::default()
+        };
         let res = self.import_file(&feed_id, &tmp, days_ahead, listener.as_ref());
         let _ = std::fs::remove_file(&tmp);
+        if res.is_ok() && feed_id == itineraries::METRO_FEED {
+            listener.on_progress("itinerarios".into(), 0, 1);
+            // Conexión propia: la interfaz sigue respondiendo durante la descarga.
+            // Un fallo aquí no estropea la actualización: la línea queda sin recorrido.
+            let fetch = |url: &str| {
+                self.http
+                    .get_json_bounded(url, ITINERARY_TIMEOUT, ITINERARY_MAX_BYTES)
+            };
+            let _ = crate::db::open(&self.db_path())
+                .and_then(|conn| itineraries::refresh(&conn, &feed_id, previous, &fetch));
+            listener.on_progress("listo".into(), 1, 1);
+        }
         res
     }
 
@@ -401,7 +423,7 @@ impl EgTrans {
         stop_id: String,
         force: bool,
     ) -> Result<Vec<CrtmArrival>> {
-        let code = crtm::stop_code(&feed_id, &stop_id)
+        let code = crtm::station_code(&lock(&self.conn), &feed_id, &stop_id)?
             .ok_or_else(|| CoreError::data("esta parada no tiene tiempo real del CRTM"))?;
         let t = now();
         match lock(&self.crtm).begin(&code, t, force) {

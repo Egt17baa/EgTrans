@@ -31,6 +31,8 @@ pub struct LineInfo {
     pub mode: TransportMode,
     /// `false` si la fuente oficial no publica horarios de esta línea (no se pueden listar sus paradas).
     pub has_schedule: bool,
+    /// Sin horarios, pero con el recorrido de los itinerarios del CRTM.
+    pub has_itinerary: bool,
 }
 
 /// Línea con la que se puede hacer transbordo.
@@ -140,12 +142,14 @@ struct RouteRow {
     color: Option<String>,
     text_color: Option<String>,
     has_trips: bool,
+    has_itinerary: bool,
 }
 
 fn all_routes(conn: &Connection, feed: &str) -> Result<Vec<RouteRow>> {
     let mut st = conn.prepare(
         "SELECT r.route_id, COALESCE(r.short_name, ''), r.long_name, r.color, r.text_color,
-                EXISTS (SELECT 1 FROM trips t WHERE t.feed = r.feed AND t.route_id = r.route_id)
+                EXISTS (SELECT 1 FROM trips t WHERE t.feed = r.feed AND t.route_id = r.route_id),
+                EXISTS (SELECT 1 FROM line_itineraries i WHERE i.feed = r.feed AND i.route_id = r.route_id)
          FROM routes r WHERE r.feed = ?1",
     )?;
     let rows = st
@@ -157,6 +161,7 @@ fn all_routes(conn: &Connection, feed: &str) -> Result<Vec<RouteRow>> {
                 color: r.get(3)?,
                 text_color: r.get(4)?,
                 has_trips: r.get(5)?,
+                has_itinerary: r.get(6)?,
             })
         })?
         .collect::<std::result::Result<_, _>>()?;
@@ -321,6 +326,7 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
                     existing.long_name = long_name;
                 }
                 existing.has_schedule |= r.has_trips;
+                existing.has_itinerary |= r.has_itinerary;
             }
             None => {
                 order.push(key.clone());
@@ -336,6 +342,7 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
                         text_color: r.text_color.clone(),
                         mode,
                         has_schedule: r.has_trips,
+                        has_itinerary: r.has_itinerary,
                     },
                 );
             }
@@ -344,6 +351,11 @@ pub fn lines(conn: &Connection, feed: &str) -> Result<Vec<LineInfo>> {
     let mut out: Vec<LineInfo> = order
         .into_iter()
         .filter_map(|k| by_key.remove(&k))
+        .map(|mut l| {
+            // Con horarios, el itinerario no se usa.
+            l.has_itinerary &= !l.has_schedule;
+            l
+        })
         .collect();
     out.sort_by(|a, b| {
         (
@@ -605,19 +617,24 @@ pub fn line_details(conn: &Connection, feed: &str, line_id: &str) -> Result<Line
             seq.push(stop);
         }
     }
+    // Sin viajes en el horario: recorrido de los itinerarios del CRTM, sin horarios.
+    let itinerary_paths = if trips.is_empty() {
+        crate::itineraries::paths(conn, feed, &route_ids)?
+    } else {
+        vec![]
+    };
+    all_stops.extend(itinerary_paths.iter().flatten().cloned());
     let stations = stations_for(conn, feed, &all_stops)?;
+    let to_station = |s: &String| {
+        stations
+            .get(s)
+            .map_or_else(|| s.clone(), |st| st.id.clone())
+    };
 
     // Recorridos idénticos (a nivel de estación) agrupados y contados.
     let mut counts: HashMap<Vec<String>, u32> = HashMap::new();
     for seq in trips {
-        let mut path: Vec<String> = seq
-            .iter()
-            .map(|s| {
-                stations
-                    .get(s)
-                    .map_or_else(|| s.clone(), |st| st.id.clone())
-            })
-            .collect();
+        let mut path: Vec<String> = seq.iter().map(&to_station).collect();
         path.dedup();
         if path.len() >= 2 {
             *counts.entry(path).or_default() += 1;
@@ -642,6 +659,7 @@ pub fn line_details(conn: &Connection, feed: &str, line_id: &str) -> Result<Line
     let total: u32 = groups.values().map(|g| g.2).sum();
     let mut chosen: Vec<(Vec<String>, u32)> =
         groups.into_values().map(|(p, _, n)| (p, n)).collect();
+    let from_itinerary = chosen.is_empty() && !itinerary_paths.is_empty();
     chosen.sort_by(|a, b| {
         b.1.cmp(&a.1)
             .then(b.0.len().cmp(&a.0.len()))
@@ -650,6 +668,18 @@ pub fn line_details(conn: &Connection, feed: &str, line_id: &str) -> Result<Line
     let threshold = (total / 30).max(1);
     let main = chosen.first().map_or(0, |c| c.1);
     chosen.retain(|c| c.1 >= threshold || c.1 == main);
+    if from_itinerary {
+        // En el orden de los sentidos del CRTM; `trips = 0`: no hay horarios.
+        chosen = itinerary_paths
+            .iter()
+            .map(|p| {
+                let mut path: Vec<String> = p.iter().map(&to_station).collect();
+                path.dedup();
+                (path, 0)
+            })
+            .filter(|(p, _)| p.len() >= 2)
+            .collect();
+    }
     chosen.truncate(MAX_PATTERNS);
 
     let station_by_id: HashMap<String, Station> = stations
@@ -734,6 +764,7 @@ mod tests {
             color: None,
             text_color: None,
             has_trips: true,
+            has_itinerary: false,
         };
         assert_eq!(
             line_key(CERCANIAS, &r("10T0001C1")),

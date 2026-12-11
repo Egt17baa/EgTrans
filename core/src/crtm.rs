@@ -44,6 +44,33 @@ pub fn stop_code(feed_id: &str, stop_id: &str) -> Option<String> {
     }
 }
 
+/// Código del CRTM de una parada del feed. Los intercambiadores (`est_90_…`) no
+/// tienen tiempo real con su propio código: se usa el de uno de sus andenes, que
+/// devuelve todas las líneas de la estación.
+pub fn station_code(
+    conn: &rusqlite::Connection,
+    feed_id: &str,
+    stop_id: &str,
+) -> crate::error::Result<Option<String>> {
+    let Some(code) = stop_code(feed_id, stop_id) else {
+        return Ok(None);
+    };
+    if !code.starts_with("90_") {
+        return Ok(Some(code));
+    }
+    let mut st = conn.prepare_cached(
+        "SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2 AND location_type = 0
+         ORDER BY stop_id",
+    )?;
+    let children: Vec<String> = st
+        .query_map(rusqlite::params![feed_id, stop_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(children
+        .iter()
+        .filter_map(|c| stop_code(feed_id, c))
+        .find(|c| !c.starts_with("90_")))
+}
+
 /// Lee la respuesta de `GetStopsTimes.php`. Nunca falla: lo que no se entiende se ignora.
 pub fn parse_stop_times(v: &Value, now: i64) -> Vec<CrtmArrival> {
     let list = match v.pointer("/stopTimes/times/Time") {

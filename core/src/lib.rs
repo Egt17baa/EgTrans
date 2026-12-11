@@ -16,6 +16,7 @@ mod engine;
 pub mod error;
 mod http;
 pub mod import;
+pub mod itineraries;
 pub mod lines;
 pub mod model;
 pub mod queries;
