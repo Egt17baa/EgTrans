@@ -1,0 +1,33 @@
+# Cambios
+
+## v0.2.0 — 11/12/2026
+
+### Novedades
+- **Tema «Aurora»**: fondo oscuro con luces de neón, tarjetas y barra de
+  pestañas de cristal esmerilado (desenfoque real en Android 12+).
+- **Pestaña «Líneas»**: Metro, Metro Ligero, tranvía, EMT, interurbanos,
+  Cercanías (por núcleo) y AVE/AVLO/Intercity/Avant/Regionales. Cada línea
+  muestra sus paradas en orden por sentido (las circulares, como la L6, en sus
+  dos sentidos), el mapa y los transbordos de cada parada con su misma red y
+  con otras redes de tren, metro y tranvía.
+
+### Seguridad (auditoría en `auditoria/INFORME.md`)
+- Solo HTTPS; las claves y contraseñas nunca se reenvían en redirecciones a
+  otro servidor.
+- La sesión de la EMT se cierra al borrar o cambiar la cuenta y dura como
+  máximo 24 h.
+- Nuevo formato de cifrado de credenciales (AAD por campo, StrongBox si lo
+  hay) con migración automática; si una credencial no se puede leer, la app
+  pide volver a introducirla.
+- Teclado de contraseña sin sugerencias y pantalla de ajustes protegida
+  frente a capturas.
+- Confianza en las autoridades de certificación del sistema Android.
+- Firma de la APK aislada en un workflow propio; dependencias de Gradle y
+  acciones de GitHub verificadas por SHA.
+
+### Privacidad
+- `PRIVACY.md` (versión 2) explica todos los permisos de la app.
+
+## v0.1.0
+- Primera versión: horarios GTFS, tiempo real de Renfe, llegadas de la EMT,
+  paradas cercanas y favoritas.
