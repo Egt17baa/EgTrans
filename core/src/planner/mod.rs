@@ -2,6 +2,7 @@
 //!
 //! Todo se calcula en el dispositivo con los horarios descargados.
 
+pub(crate) mod footpaths;
 mod places;
 pub(crate) mod timetable;
 
@@ -15,6 +16,16 @@ pub const PLANNER_FEEDS: [&str; 5] = [
     "fgv-metrovalencia",
     "tmb-metro",
 ];
+
+/// Parada con hora (andén) que usa el cálculo.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StopNode {
+    pub feed: String,
+    pub stop_id: String,
+    pub parent: Option<String>,
+    pub lat: f64,
+    pub lon: f64,
+}
 
 /// Una estación de una red concreta.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, uniffi::Record)]
