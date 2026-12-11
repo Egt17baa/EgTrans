@@ -1,5 +1,7 @@
 package es.egtrans.app.ui.settings
 
+import androidx.compose.material3.Switch
+import androidx.compose.foundation.selection.toggleable
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -80,6 +82,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     val progress = remember { mutableStateMapOf<String, Progress>() }
     val errors = remember { mutableStateMapOf<String, String>() }
     val days by settings.daysAhead.collectAsState(initial = 3)
+    val crtmOn by settings.crtmRealtime.collectAsState(initial = true)
     val appearance by settings.appearance.collectAsState(initial = AppearanceSettings())
 
     suspend fun reload() { feeds = runCatching { repo.feeds() }.getOrDefault(emptyList()) }
@@ -132,6 +135,26 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                     Text("Días de horarios a guardar: $days", style = MaterialTheme.typography.titleSmall)
                     Slider(value = days.toFloat(), onValueChange = { scope.launch { settings.setDaysAhead(it.toInt()) } }, valueRange = 1f..14f, steps = 12)
                     Text("Más días ocupan más espacio. Actualiza los datos con regularidad.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            GlassCard {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(value = crtmOn, role = Role.Switch, onValueChange = { scope.launch { settings.setCrtmRealtime(it) } })
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Tiempo real del CRTM", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Próximas llegadas de Metro, Metro Ligero, autobuses interurbanos y urbanos, y de la EMT si no " +
+                                "tienes cuenta de MobilityLabs. Se consulta al abrir una parada y cada 30 segundos mientras la tienes en pantalla, enviando al CRTM solo el código de la parada. Es un servicio del CRTM sin " +
+                                "documentar: puede cambiar o dejar de funcionar.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    Switch(checked = crtmOn, onCheckedChange = null)
                 }
             }
             EmtCard(repo, settings)

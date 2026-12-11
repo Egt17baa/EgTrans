@@ -6,6 +6,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import uniffi.egtrans_core.RealtimeKind
+import uniffi.egtrans_core.CrtmArrival
 import uniffi.egtrans_core.BusArrival
 import uniffi.egtrans_core.CoreException
 import uniffi.egtrans_core.Departure
@@ -27,23 +29,34 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     // Se crea en el primer uso, siempre desde un hilo de E/S.
     private val core: EgTrans by lazy { EgTrans.withSystemRoots(dataDir, systemCaCertificates()) }
 
+    /** Últimas paradas cercanas: se conservan 10 minutos al cambiar de pestaña o abrir una parada. */
+    val recentNearby = RecentValue<List<StopInfo>>(ttlMillis = 10 * 60_000L)
+
     suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
 
     suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
+        recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
-        core.syncFeed(
-            feedId,
-            settings.napKey(),
-            days,
-            object : SyncListener {
-                override fun onProgress(stage: String, done: ULong, total: ULong) {
-                    onProgress(stage, if (total > 0u) (done.toDouble() / total.toDouble()).toFloat() else null)
-                }
-            },
-        )
+        try {
+            core.syncFeed(
+                feedId,
+                settings.napKey(),
+                days,
+                object : SyncListener {
+                    override fun onProgress(stage: String, done: ULong, total: ULong) {
+                        onProgress(stage, if (total > 0u) (done.toDouble() / total.toDouble()).toFloat() else null)
+                    }
+                },
+            )
+        } finally {
+            recentNearby.clear() // por si se buscaron cercanas durante la descarga
+        }
     }
 
-    suspend fun deleteFeed(feedId: String) = withContext(io) { core.deleteFeed(feedId) }
+    suspend fun deleteFeed(feedId: String) = withContext(io) {
+        recentNearby.clear()
+        core.deleteFeed(feedId)
+    }
 
     suspend fun search(query: String): List<StopInfo> = withContext(io) { core.searchStops(query, 60u) }
 
@@ -68,6 +81,12 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     suspend fun emtArrivals(stopCode: String): List<BusArrival> =
         withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
+
+    /** Llegadas en tiempo real del CRTM (Metro, Metro Ligero, interurbanos, urbanos y EMT). */
+    suspend fun crtmArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
+        withContext(io) { core.crtmArrivals(feedId, stopId, force) }
+
+    suspend fun realtimeKind(feedId: String): RealtimeKind = withContext(io) { core.realtimeKind(feedId) }
 
     suspend fun checkEmt() = withContext(io) { core.emtCheckCredentials(settings.emtCredentials()) }
 

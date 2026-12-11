@@ -1,6 +1,7 @@
 package es.egtrans.app.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -43,6 +44,7 @@ class SettingsStore(private val context: Context) {
         val emtClientId = stringPreferencesKey("emt_client_id")
         val favorites = stringSetPreferencesKey("favoritos")
         val daysAhead = intPreferencesKey("dias_horarios")
+        val crtmRealtime = booleanPreferencesKey("crtm_tiempo_real")
         val themeMode = stringPreferencesKey("apariencia_modo")
         val glassStyle = stringPreferencesKey("apariencia_estilo")
         val palette = stringPreferencesKey("apariencia_paleta")
@@ -70,6 +72,13 @@ class SettingsStore(private val context: Context) {
     }
     val hasNapKey: Flow<Boolean> = data.map { it[Secret.NAP_KEY.key] != null }
     val daysAhead: Flow<Int> = data.map { it[K.daysAhead] ?: 3 }
+
+    /** Llegadas en tiempo real del CRTM (activado por defecto). */
+    val crtmRealtime: Flow<Boolean> = data.map { it[K.crtmRealtime] ?: true }
+
+    suspend fun setCrtmRealtime(on: Boolean) {
+        context.dataStore.edit { it[K.crtmRealtime] = on }
+    }
 
     /** Secretos que hay que volver a introducir (clave perdida o dato dañado). */
     val unreadableSecrets: Flow<Set<Secret>> = data.map { p ->

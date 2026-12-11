@@ -12,8 +12,9 @@ interurbanos**.
   aplicado cuando hay tiempo real.
 - **Recorrido de cada viaje:** paradas pasadas y pendientes, con la hora
   estimada en cada una.
-- **Llegadas de la EMT** en tiempo real, con tu cuenta gratuita de
-  MobilityLabs.
+- **Llegadas en tiempo real** de Metro, Metro Ligero, interurbanos, urbanos y
+  EMT con la previsión del CRTM, y de la EMT con tu cuenta gratuita de
+  MobilityLabs si la tienes.
 - **Paradas cercanas** y **favoritas**.
 - **Sin servidor:** la app descarga los datos abiertos oficiales y los procesa
   en el móvil, así que los horarios funcionan sin conexión.
@@ -56,12 +57,15 @@ y OpenStreetMap/OpenFreeMap. Cobertura y limitaciones:
 |---|---|---|
 | Renfe Cercanías (toda España) | ✅ | ✅ posición, retraso, vía, avisos |
 | Renfe AVE / LD / MD | ✅ | ✅ posición y retraso |
-| Metro de Madrid | ✅ (frecuencias) | ❌ no hay API abierta |
-| Metro Ligero y Tranvía de Parla | ✅ | ❌ |
-| EMT Madrid | ✅ | ✅ con tu cuenta MobilityLabs |
-| Interurbanos y urbanos de la Comunidad de Madrid | ✅ | ❌ |
+| Metro de Madrid | ✅ (frecuencias) | ✅ previsión del CRTM¹ |
+| Metro Ligero y Tranvía de Parla | ✅ | ✅ previsión del CRTM¹ |
+| EMT Madrid | ✅ | ✅ con tu cuenta MobilityLabs o previsión del CRTM¹ |
+| Interurbanos y urbanos de la Comunidad de Madrid | ✅ | ✅ previsión del CRTM¹ |
 | OUIGO | ✅ con clave del NAP | ❌ no se publica |
 | iryo / ADIF | ❌ | ❌ no hay datos abiertos (ver DATA_SOURCES.md) |
+
+¹ Servicio público del CRTM sin documentar, sin clave: puede cambiar o dejar
+de funcionar. Se puede desactivar en Datos y ajustes. Powered by CRTM.
 
 ## Compilar
 

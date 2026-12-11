@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 11/12/2026 · Versión 2
+Fecha: 11/12/2026 · Versión 3
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -15,6 +15,7 @@ que corresponda.
 | Ubicación (opcional, solo si pulsas «Paradas cercanas») | Buscar paradas a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
 | Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
 | Correo y contraseña de EMT MobilityLabs, o X-ClientId/passKey (opcional) | Ver las llegadas de autobuses EMT | En tu móvil, cifrados con una clave del Android Keystore | Solo a la EMT (`openapi.emtmadrid.es`) para iniciar sesión |
+| Código de la parada que estás viendo (tiempo real del CRTM, activado de serie) | Ver las próximas llegadas de Metro, Metro Ligero, autobuses interurbanos, urbanos y EMT | No se guarda (solo una caché de 30 s en memoria) | Solo al CRTM (`www.crtm.es`). Se puede desactivar en Datos y ajustes → «Tiempo real del CRTM» |
 | Clave del NAP (opcional) | Descargar horarios de OUIGO | En tu móvil, cifrada | Solo a `nap.transportes.gob.es` |
 
 Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
@@ -24,6 +25,9 @@ visita web:
 - Renfe (`ssl.renfe.com`, `gtfsrt.renfe.com`): horarios y tiempo real.
 - Consorcio Regional de Transportes de Madrid (`crtm.maps.arcgis.com`, alojado
   por Esri): horarios.
+- Consorcio Regional de Transportes de Madrid (`www.crtm.es`): tiempo real de
+  la parada que tienes abierta, al abrirla y cada 30 segundos mientras está en
+  pantalla. Recibe el código de esa parada. Se puede desactivar.
 - EMT Madrid (`openapi.emtmadrid.es`): llegadas, solo si configuras tu cuenta.
 - Ministerio de Transportes, NAP (`nap.transportes.gob.es`): solo si
   configuras una clave.
