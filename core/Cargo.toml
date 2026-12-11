@@ -32,6 +32,8 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls-no-pro
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 jiff = { version = "1.1.1", features = ["tzdb-bundle-always"] }
+ring = "0.17.14"
+zeroize = "1.9.2"
 
 [dev-dependencies]
 tempfile = "3.27.0"

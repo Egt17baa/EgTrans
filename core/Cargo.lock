@@ -273,6 +273,7 @@ version = "0.1.0"
 dependencies = [
  "csv",
  "jiff",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",
@@ -281,6 +282,7 @@ dependencies = [
  "thiserror",
  "uniffi",
  "ureq",
+ "zeroize",
  "zip",
 ]
 
