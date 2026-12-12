@@ -53,6 +53,21 @@ class PlannerFormatTest {
         )
         assertEquals("Cualquier núcleo de Cercanías.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
         assertEquals("Cercanías y metros, combinados.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.ALL))
+        assertEquals("Autobuses", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.BUS))
+        assertEquals(
+            "Cualquier autobús: EMT Madrid, interurbanos y urbanos de Madrid, EMT València e interurbanos de la Comunitat Valenciana.",
+            PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.BUS),
+        )
+        // El orden del selector: Todo, Cercanías, Metro y Autobuses.
+        assertEquals(
+            listOf("Todo", "Cercanías", "Metro", "Autobuses"),
+            uniffi.egtrans_core.PlanNetwork.entries.map { PlannerFormat.networkLabel(it) },
+        )
+    }
+
+    @Test fun sinParadasCercaDiceDeQueRed() {
+        assertEquals("No hay paradas de autobús cerca.", PlannerFormat.nothingNearby(uniffi.egtrans_core.PlanNetwork.BUS))
+        assertEquals("No hay estaciones de metro cerca.", PlannerFormat.nothingNearby(uniffi.egtrans_core.PlanNetwork.METRO))
     }
 
     private fun hit(name: String, vararg feeds: String) = uniffi.egtrans_core.PlaceHit(

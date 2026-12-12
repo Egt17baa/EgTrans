@@ -1,5 +1,27 @@
 # Cambios
 
+## v0.8.0 — Sin publicar
+
+### Novedades
+- **Autobuses de Valencia:** EMT València (todas sus líneas) e interurbanos de
+  la Comunitat Valenciana, con datos abiertos del Ajuntament y de la
+  Generalitat. Salen en Líneas, Paradas y el planificador.
+- **Planificador con «Autobuses»:** nuevo botón junto a Todo, Cercanías y
+  Metro, con el mismo diseño, que calcula trayectos con todos los autobuses de
+  la app (EMT Madrid, interurbanos y urbanos de Madrid, EMT València e
+  interurbanos de la Comunitat Valenciana).
+- **Todo se actualiza solo con wifi:** se descargan y se mantienen al día
+  todas las redes que no piden la clave del NAP, autobuses incluidos. Las del
+  NAP (OUIGO y Metro de Granada) se actualizan a mano. Las redes que borres no
+  vuelven a bajarse.
+- **Menos espacio en el móvil:** al actualizar o borrar una red se borran sus
+  datos anteriores y la app devuelve al móvil el espacio que ocupaban; las
+  descargas que quedaron a medias se borran al abrir la app.
+
+### Pendiente
+- MetroBus y los autobuses metropolitanos de Valencia: la Generalitat no los
+  publica en datos abiertos.
+
 ## v0.7.1 — Sin publicar
 
 ### Novedades

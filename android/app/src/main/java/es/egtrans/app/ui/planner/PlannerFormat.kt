@@ -59,6 +59,7 @@ object PlannerFormat {
         PlanNetwork.ALL -> "Todo"
         PlanNetwork.CERCANIAS -> "Cercanías"
         PlanNetwork.METRO -> "Metro"
+        PlanNetwork.BUS -> "Autobuses"
     }
 
     /** Explicación corta bajo el selector. */
@@ -66,6 +67,15 @@ object PlannerFormat {
         PlanNetwork.ALL -> "Cercanías y metros, combinados."
         PlanNetwork.CERCANIAS -> "Cualquier núcleo de Cercanías."
         PlanNetwork.METRO -> "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC."
+        PlanNetwork.BUS -> "Cualquier autobús: EMT Madrid, interurbanos y urbanos de Madrid, EMT València e interurbanos de la Comunitat Valenciana."
+    }
+
+    /** Aviso cuando no hay ninguna parada de la red elegida cerca. */
+    fun nothingNearby(n: PlanNetwork): String = when (n) {
+        PlanNetwork.CERCANIAS -> "No hay estaciones de Cercanías cerca."
+        PlanNetwork.METRO -> "No hay estaciones de metro cerca."
+        PlanNetwork.ALL -> "No hay estaciones de tren o metro cerca."
+        PlanNetwork.BUS -> "No hay paradas de autobús cerca."
     }
 
     private fun minutes(seconds: Long): Long = (seconds.coerceAtLeast(0) + 59) / 60
