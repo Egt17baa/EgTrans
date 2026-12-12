@@ -212,6 +212,9 @@ impl EgTrans {
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir)?;
         let conn = crate::db::open(&data_dir.join("egtrans.sqlite"))?;
+        // Limpieza de las redes retiradas del catálogo: si falla (disco lleno,
+        // base ocupada), la app arranca igual y se reintenta en el siguiente arranque.
+        let _ = crate::db::remove_retired_feeds(&conn);
         Ok(Arc::new(Self {
             data_dir,
             conn: Mutex::new(conn),

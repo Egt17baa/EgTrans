@@ -108,7 +108,6 @@ pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     conn.execute_batch(SCHEMA)?;
-    remove_retired_feeds(&conn)?;
     Ok(conn)
 }
 
@@ -128,9 +127,16 @@ const FEED_TABLES: [&str; 10] = [
 
 /// Borra los datos de las redes que ya no están en el catálogo (p. ej. el Metro de
 /// Barcelona, retirado en la 0.7.0).
-fn remove_retired_feeds(conn: &Connection) -> Result<()> {
+pub fn remove_retired_feeds(conn: &Connection) -> Result<()> {
+    // Se miran todas las tablas, no solo `feeds`: una importación o un borrado
+    // interrumpidos pueden haber dejado filas sin su red.
+    let union = FEED_TABLES
+        .iter()
+        .map(|t| format!("SELECT DISTINCT feed FROM {t}"))
+        .collect::<Vec<_>>()
+        .join(" UNION ");
     let retired: Vec<String> = {
-        let mut st = conn.prepare("SELECT feed FROM feeds")?;
+        let mut st = conn.prepare(&union)?;
         st.query_map([], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?
             .into_iter()
