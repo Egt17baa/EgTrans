@@ -15,6 +15,11 @@ interurbanos**.
 - **Llegadas en tiempo real** de Metro, Metro Ligero, interurbanos, urbanos y
   EMT con la previsión del CRTM, y de la EMT con tu cuenta gratuita de
   MobilityLabs si la tienes.
+- **Planificador:** de una estación a otra combinando Cercanías, Metro,
+  Metro Ligero, Metrovalencia y Metro de Barcelona, con transbordos a pie y
+  hasta 5 alternativas. Se calcula en el móvil, sin conexión.
+- **Horarios siempre al día:** se descargan solos la primera vez y se
+  actualizan con wifi antes de caducar.
 - **Paradas cercanas** y **favoritas**.
 - **Sin servidor:** la app descarga los datos abiertos oficiales y los procesa
   en el móvil, así que los horarios funcionan sin conexión.

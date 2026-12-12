@@ -1,5 +1,32 @@
 # Cambios
 
+## v0.6.0 — Sin publicar
+
+### Novedades
+- **Planificador:** nueva pestaña para ir de una estación a otra combinando
+  Cercanías, Metro, Metro Ligero, Metrovalencia y Metro de Barcelona, con los
+  transbordos a pie entre redes. Elige origen y destino (o «Estación cercana
+  como origen»), «Salir a las» o «Llegar a las» una hora, y compara hasta 5
+  alternativas: la que llega antes y las que tienen menos transbordos o
+  permiten salir más tarde. Cada trayecto muestra las líneas, las paradas
+  intermedias, el tiempo de cada transbordo y la hora de llegada. Todo se
+  calcula en el móvil, sin conexión, con los horarios descargados. Guarda los
+  5 últimos trayectos.
+- **Descarga automática de horarios:** al abrir la app por primera vez se
+  descargan Cercanías, trenes de larga distancia, Metro y Metro Ligero de
+  Madrid y Metrovalencia (unos 25 MB). Con datos móviles pregunta antes,
+  diciendo cuántos MB son («Ahora» o «Solo con wifi»). Después, una vez al día y solo con wifi, se
+  actualizan los horarios que caducan en 2 días o menos; si no hay wifi, avisa
+  de que caducan pronto con el botón «Actualizar ahora». El Metro de Barcelona
+  se descarga solo al comprobar tus claves de TMB. Se puede desactivar en
+  Datos → «Actualizar horarios automáticamente», y las redes que borres no se
+  vuelven a descargar solas.
+
+### Limitaciones
+- **Línea 3 de Metro:** los horarios oficiales del CRTM no traen viajes, así
+  que el planificador no la usa y avisa cuando el origen o el destino están en
+  ella.
+
 ## v0.5.0 — Sin publicar
 
 ### Novedades

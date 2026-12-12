@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 11/12/2026 · Versión 5
+Fecha: 11/12/2026 · Versión 6
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -12,13 +12,28 @@ que corresponda.
 | Dato | Para qué | Dónde se guarda | A quién se envía |
 |---|---|---|---|
 | Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV o TMB |
-| Ubicación (opcional, solo si pulsas «Paradas cercanas») | Buscar paradas a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
+| Ubicación (opcional, solo si pulsas «Paradas cercanas» o, en el planificador, «Estación cercana como origen») | Buscar paradas o estaciones a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
 | Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
+| Trayectos del planificador (origen, destino y los 5 últimos trayectos) | Calcular el viaje y repetirlo con un toque | Los 5 últimos, solo en tu móvil; se borran al borrar los datos de la app o desinstalarla | A nadie: el planificador calcula todo en el móvil con los horarios descargados |
 | Correo y contraseña de EMT MobilityLabs, o X-ClientId/passKey (opcional) | Ver las llegadas de autobuses EMT | En tu móvil, cifrados con una clave del Android Keystore | Solo a la EMT (`openapi.emtmadrid.es`) para iniciar sesión |
 | Código de la parada que estás viendo (tiempo real del CRTM, activado de serie) | Ver las próximas llegadas de Metro, Metro Ligero, autobuses interurbanos, urbanos y EMT | No se guarda (solo una caché de 30 s en memoria) | Solo al CRTM (`www.crtm.es`). Se puede desactivar en Datos y ajustes → «Tiempo real del CRTM» |
 | Clave del NAP (opcional) | Descargar horarios de OUIGO | En tu móvil, cifrada | Solo a `nap.transportes.gob.es` |
 | app_id y app_key de TMB (opcional) | Horarios y tiempo real del Metro de Barcelona | En tu móvil; la app_key, cifrada | Solo a TMB (`api.tmb.cat`), dentro de la dirección de cada petición, como exige TMB |
 | Código de la estación de Metrovalencia que estás viendo | Ver sus próximas salidas | No se guarda (caché de 30 s en memoria) | Solo al Ajuntament de València (`geoportal.valencia.es`) |
+
+La **descarga automática de horarios** (activada de serie, se puede desactivar
+en Datos → «Actualizar horarios automáticamente») se conecta a los mismos
+servicios que la descarga manual, sin enviar nada más:
+
+- La primera vez descarga los trenes y metros. Con wifi, sin preguntar; con
+  datos móviles, solo si pulsas «Ahora» en el aviso que dice cuántos MB son
+  (si eliges «Solo con wifi», espera al wifi).
+- Después, una vez al día y solo con wifi, actualiza los horarios a punto de
+  caducar.
+- El botón «Actualizar ahora» descarga, con la conexión que tengas, solo las
+  redes que el aviso dice que caducan.
+- El Metro de Barcelona solo se descarga si has puesto tus claves de TMB; sin
+  wifi, solo si aceptaste antes descargar con datos móviles.
 
 Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
 reciben tu dirección IP y los datos técnicos de la conexión, como cualquier
@@ -55,7 +70,8 @@ terceros que recojan datos.
 | Permiso | Para qué |
 |---|---|
 | Internet (`INTERNET`) y estado de la red (`ACCESS_NETWORK_STATE`) | Descargar horarios, tiempo real y mapas, y saber si hay conexión. |
-| Ubicación aproximada o precisa (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`) | Solo si pulsas «Paradas cercanas»; Android te la pide en ese momento. |
+| Ubicación aproximada o precisa (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`) | Solo si pulsas «Paradas cercanas» o «Estación cercana como origen»; Android te la pide en ese momento. |
+| Ejecutar en segundo plano al encender el móvil y mantenerlo despierto (`RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE`) | Los declara WorkManager (AndroidX) para la actualización diaria de horarios: que siga programada tras reiniciar el móvil y que la descarga no se corte. Son permisos normales que Android concede sin preguntar. EgTrans no muestra notificaciones ni usa servicios en primer plano propios. |
 | Estado del Wi-Fi (`ACCESS_WIFI_STATE`) | No lo usa el código de EgTrans: lo declara la biblioteca de mapas MapLibre, que lo incluye en todas las apps que la usan. Es un permiso normal que Android concede sin preguntar. |
 
 La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite

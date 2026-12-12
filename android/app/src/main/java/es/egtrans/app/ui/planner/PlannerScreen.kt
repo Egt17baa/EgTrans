@@ -1,0 +1,311 @@
+package es.egtrans.app.ui.planner
+
+import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import es.egtrans.app.data.RecentTrip
+import es.egtrans.app.ui.common.EmptyState
+import es.egtrans.app.ui.common.LineBadge
+import es.egtrans.app.ui.common.MADRID
+import es.egtrans.app.data.AutoSyncScheduler
+import es.egtrans.app.ui.common.currentLocation
+import es.egtrans.app.ui.common.hasLocationPermission
+import es.egtrans.app.ui.common.hhmm
+import es.egtrans.app.ui.common.nowEpoch
+import es.egtrans.app.ui.theme.GlassCard
+import es.egtrans.app.ui.theme.glassRow
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.launch
+import uniffi.egtrans_core.Journey
+import uniffi.egtrans_core.Leg
+import uniffi.egtrans_core.PlaceHit
+
+private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag("es-ES"))
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlannerScreen(vm: PlannerViewModel, onOpenStop: (String, String) -> Unit, onGoToData: () -> Unit) {
+    val s by vm.state.collectAsStateWithLifecycle()
+    val recent by vm.recentTrips.collectAsStateWithLifecycle()
+
+    // Al entrar y cada vez que termina una descarga de horarios (p. ej. la inicial).
+    val context = LocalContext.current
+    val downloading by remember { AutoSyncScheduler.activeDownload(context) }.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(downloading == null) { if (downloading == null) vm.refreshNetworks() }
+
+    val selected = s.selected?.let { s.journeys.getOrNull(it) }
+    if (selected != null) {
+        BackHandler { vm.closeDetail() }
+        JourneyDetail(selected, onBack = vm::closeDetail, onOpenStop = onOpenStop)
+        return
+    }
+    if (s.editing != null) BackHandler { vm.stopEditing() }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(title = { Text("Planificador") })
+        if (!s.hasNetworks) {
+            EmptyState(
+                "Sin horarios de trenes ni metro",
+                "Descarga horarios de trenes o metro para planificar.",
+                "Ir a Datos",
+                onGoToData,
+            )
+            return@Column
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { SearchCard(s, vm) }
+            if (s.searching || s.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
+            s.error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp, 8.dp)) } }
+            if (s.editing != null) {
+                items(s.hits, key = { h -> h.place.stops.joinToString { "${it.feedId}:${it.stopId}" } }) { h ->
+                    PlaceRow(h) { vm.choose(s.editing!!, h) }
+                }
+                if (s.hits.isEmpty() && !s.searching && (if (s.editing == Field.ORIGIN) s.originText else s.destText).length >= 3) {
+                    item { Text("Sin estaciones con ese nombre en las redes descargadas.", modifier = Modifier.padding(16.dp)) }
+                }
+                return@LazyColumn
+            }
+            items(s.notices) { n -> Notice(n) }
+            itemsIndexed(s.journeys) { i, j -> JourneyCard(j) { vm.open(i) } }
+            if (s.journeys.isEmpty() && !s.loading && recent.isNotEmpty()) {
+                item { SectionTitle("Recientes") }
+                items(recent, key = { it.hashCode() }) { t -> RecentRow(t) { vm.useRecent(t) } }
+            }
+            item { Spacer(Modifier.padding(bottom = 96.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pickDate by remember { mutableStateOf(false) }
+    var pickTime by remember { mutableStateOf<Long?>(null) }
+    var noLocation by remember { mutableStateOf(false) }
+
+    fun nearby() = scope.launch {
+        val loc = currentLocation(context)
+        if (loc == null) noLocation = true else vm.useNearby(Field.ORIGIN, loc.latitude, loc.longitude)
+    }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) nearby() else noLocation = true
+    }
+
+    GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PlaceField("Origen", s.originText) { vm.onQuery(Field.ORIGIN, it) }
+                    PlaceField("Destino", s.destText) { vm.onQuery(Field.DESTINATION, it) }
+                }
+                IconButton(onClick = vm::swap) { Icon(Icons.Filled.SwapVert, "Intercambiar origen y destino") }
+            }
+            TextButton(onClick = {
+                if (hasLocationPermission(context)) {
+                    nearby()
+                } else {
+                    permission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))
+                }
+            }) {
+                Icon(Icons.Filled.MyLocation, null)
+                Text("  Estación cercana como origen")
+            }
+            if (noLocation) Text("No se ha podido obtener tu ubicación.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                FilterChip(selected = !s.arriveBy, onClick = { vm.setArriveBy(false) }, label = { Text("Salir a las") })
+                FilterChip(selected = s.arriveBy, onClick = { vm.setArriveBy(true) }, label = { Text("Llegar a las") })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Schedule, null)
+                TextButton(onClick = { pickDate = true }) { Text(timeLabel(s.timeEpoch)) }
+                if (s.timeEpoch != null) TextButton(onClick = { vm.setTime(null) }) { Text("Ahora") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = vm::calculate, enabled = s.canCalculate) { Text("Calcular") }
+            }
+        }
+    }
+
+    if (pickDate) {
+        val initial = (s.timeEpoch ?: nowEpoch()).let { Instant.ofEpochSecond(it).atZone(MADRID).toLocalDate() }
+        val state = rememberDatePickerState(initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        DatePickerDialog(
+            onDismissRequest = { pickDate = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickDate = false
+                    pickTime = state.selectedDateMillis
+                }) { Text("Siguiente") }
+            },
+            dismissButton = { TextButton(onClick = { pickDate = false }) { Text("Cancelar") } },
+        ) { DatePicker(state) }
+    }
+    pickTime?.let { day ->
+        val now = Instant.ofEpochSecond(s.timeEpoch ?: nowEpoch()).atZone(MADRID)
+        val state = rememberTimePickerState(initialHour = now.hour, initialMinute = now.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = { pickTime = null },
+            title = { Text(if (s.arriveBy) "Llegar a las" else "Salir a las") },
+            text = { TimePicker(state) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setTime(PlannerFormat.epochOf(day, state.hour, state.minute))
+                    pickTime = null
+                }) { Text("Aceptar") }
+            },
+            dismissButton = { TextButton(onClick = { pickTime = null }) { Text("Cancelar") } },
+        )
+    }
+}
+
+private fun timeLabel(epoch: Long?): String {
+    if (epoch == null) return "Ahora"
+    val d = Instant.ofEpochSecond(epoch).atZone(MADRID)
+    val today = Instant.ofEpochSecond(nowEpoch()).atZone(MADRID).toLocalDate()
+    val day = if (d.toLocalDate() == today) "Hoy" else DAY.format(d)
+    return "$day, ${hhmm(epoch)}"
+}
+
+@Composable
+private fun PlaceField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Clear, "Borrar $label") } },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun PlaceRow(h: PlaceHit, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.glassRow().clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        headlineContent = { Text(h.name) },
+        supportingContent = {
+            if (h.lines.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    h.lines.forEach { LineBadge(it.shortName, it.color, it.textColor, small = true) }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun Notice(text: String) {
+    Row(Modifier.glassRow().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(8.dp))
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun SectionTitle(t: String) {
+    Text(t, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(16.dp, 12.dp, 16.dp, 4.dp))
+}
+
+@Composable
+private fun RecentRow(t: RecentTrip, onClick: () -> Unit) {
+    ListItem(
+        modifier = Modifier.glassRow().clickable(onClick = onClick),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        leadingContent = { Icon(Icons.Filled.History, null) },
+        headlineContent = { Text("${t.originName} → ${t.destName}") },
+    )
+}
+
+internal fun rideLines(j: Journey): List<Leg.Ride> = j.legs.filterIsInstance<Leg.Ride>()
+
+@Composable
+private fun JourneyCard(j: Journey, onClick: () -> Unit) {
+    val rides = rideLines(j)
+    val description = PlannerFormat.journeyDescription(j.departure, j.arrival, j.transfers.toInt(), rides.map { it.line }, j.approximate)
+    GlassCard(
+        Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            .clickable(onClick = onClick)
+            .clearAndSetSemantics { contentDescription = description },
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${hhmm(j.departure)} → ${hhmm(j.arrival)}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text(PlannerFormat.durationText(j.arrival - j.departure), style = MaterialTheme.typography.titleMedium)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                rides.forEachIndexed { i, r ->
+                    if (i > 0) Text("›", modifier = Modifier.align(Alignment.CenterVertically))
+                    LineBadge(r.line, r.color, r.textColor, small = true)
+                }
+            }
+            Text(
+                listOfNotNull(PlannerFormat.transfersText(j.transfers.toInt()), "hora aproximada".takeIf { j.approximate }).joinToString(" · "),
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

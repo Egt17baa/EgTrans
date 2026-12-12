@@ -5,6 +5,8 @@ import java.security.cert.X509Certificate
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.egtrans_core.RealtimeKind
 import uniffi.egtrans_core.CrtmArrival
@@ -14,6 +16,9 @@ import uniffi.egtrans_core.Departure
 import uniffi.egtrans_core.EgTrans
 import uniffi.egtrans_core.FeedInfo
 import uniffi.egtrans_core.ImportStats
+import uniffi.egtrans_core.Journey
+import uniffi.egtrans_core.PlaceHit
+import uniffi.egtrans_core.PlaceRef
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LineInfo
 import uniffi.egtrans_core.LineStopMatch
@@ -33,15 +38,32 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     /** Últimas paradas cercanas: se conservan 10 minutos al cambiar de pestaña o abrir una parada. */
     val recentNearby = RecentValue<List<StopInfo>>(ttlMillis = 10 * 60_000L)
 
+    /** Una descarga cada vez: la manual y la automática no se pisan. */
+    private val syncLock = Mutex()
+
     suspend fun feeds(): List<FeedInfo> = withContext(io) { core.feeds() }
 
-    suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
+    /** Último día con horarios descargados de una red (AAAAMMDD), o null. */
+    suspend fun feedWindowEnd(feedId: String): Long? = withContext(io) { core.feedWindowEnd(feedId) }
+
+    suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = syncLock.withLock { syncFeedLocked(feedId, onProgress) }
+
+    /**
+     * Descarga [feedId] solo si [wanted] lo sigue pidiendo una vez dentro del cerrojo: así
+     * dos trabajos no bajan lo mismo y no se reinstala una red que se acaba de borrar.
+     * Devuelve null si ya no hacía falta.
+     */
+    suspend fun syncFeedIf(feedId: String, wanted: suspend () -> Boolean): ImportStats? =
+        syncLock.withLock { if (wanted()) syncFeedLocked(feedId) { _, _ -> } else null }
+
+    private suspend fun syncFeedLocked(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
         recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
         try {
             core.syncFeed(
                 feedId,
-                settings.napKey(),
+                // La clave del NAP solo se descifra para la red que la usa.
+                if (usesNapKey(feedId)) settings.napKey() else null,
                 if (usesTmbKeys(feedId)) settings.tmbCredentials() else null,
                 days,
                 object : SyncListener {
@@ -55,7 +77,9 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         }
     }
 
-    suspend fun deleteFeed(feedId: String) = withContext(io) {
+    suspend fun deleteFeed(feedId: String) = syncLock.withLock { deleteFeedLocked(feedId) }
+
+    private suspend fun deleteFeedLocked(feedId: String) = withContext(io) {
         recentNearby.clear()
         core.deleteFeed(feedId)
     }
@@ -63,6 +87,12 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun search(query: String): List<StopInfo> = withContext(io) { core.searchStops(query, 60u) }
 
     suspend fun nearby(lat: Double, lon: Double): List<StopInfo> = withContext(io) { core.nearbyStops(lat, lon, 800.0, 40u) }
+
+    /** Estaciones del planificador a menos de 1,5 km, de la más cercana a la más lejana. */
+    suspend fun nearbyStations(lat: Double, lon: Double, feeds: Set<String>): List<StopInfo> = withContext(io) {
+        // Se piden muchas paradas porque cerca puede haber decenas de autobús antes de la primera estación.
+        core.nearbyStops(lat, lon, 1500.0, 2000u).filter { it.feedId in feeds }
+    }
 
     suspend fun stop(feedId: String, stopId: String): StopInfo = withContext(io) { core.stop(feedId, stopId) }
 
@@ -75,6 +105,11 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         withContext(io) { core.linesThroughStops(feedId, query) }
 
     suspend fun lineDetails(feedId: String, lineId: String): LineDetails = withContext(io) { core.lineDetails(feedId, lineId) }
+
+    suspend fun searchPlaces(query: String): List<PlaceHit> = withContext(io) { core.searchPlaces(query, 20u) }
+
+    suspend fun planJourneys(origin: PlaceRef, destination: PlaceRef, timeEpoch: Long, arriveBy: Boolean): List<Journey> =
+        withContext(io) { core.planJourneys(origin, destination, timeEpoch, arriveBy, 5u) }
 
     suspend fun trip(feedId: String, tripId: String, serviceDate: Long?): TripDetails =
         withContext(io) { core.tripDetails(feedId, tripId, serviceDate) }
@@ -121,6 +156,8 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
 /** Mensaje legible para el usuario. */
 /** Si la red usa las claves de TMB del usuario. */
 fun usesTmbKeys(feedId: String): Boolean = feedId == "tmb-metro"
+
+fun usesNapKey(feedId: String): Boolean = feedId == "ouigo"
 
 fun Throwable.userMessage(): String = when (this) {
     is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"
