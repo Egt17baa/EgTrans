@@ -178,8 +178,8 @@ pub const FEEDS: &[FeedDef] = &[
         approx_size_mb: 16,
         requires_nap_key: false,
         route_types: &[],
-        attribution: "Origen de los datos: Ajuntament de València · EMT València (CC BY 4.0)",
-        license: "Datos abiertos del Ajuntament de València, licencia CC BY 4.0",
+        attribution: "Fuente de los datos: Ajuntament de València – Dades Obertes (autobuses de la EMT de València). Datos modificados por EgTrans",
+        license: "Datos abiertos del Ajuntament de València, licencia CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.es)",
     },
     FeedDef {
         id: "gva-autobuses",
@@ -192,8 +192,8 @@ pub const FEEDS: &[FeedDef] = &[
         approx_size_mb: 17,
         requires_nap_key: false,
         route_types: &[],
-        attribution: "Origen de los datos: Generalitat Valenciana (dadesobertes.gva.es, CC BY 4.0)",
-        license: "Datos abiertos de la Generalitat Valenciana, licencia CC BY 4.0",
+        attribution: "Fuente de los datos: Generalitat Valenciana – Dades Obertes (dadesobertes.gva.es). Datos modificados por EgTrans",
+        license: "Datos abiertos de la Generalitat Valenciana, licencia CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/deed.es)",
     },
     FeedDef {
         id: "ouigo",

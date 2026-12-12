@@ -1042,3 +1042,49 @@ fn no_journey_through_a_line_without_timetables_says_why() {
         "{msg}"
     );
 }
+
+/// Autobuses con paradas de cruce («Sol - Sevilla») junto a otras de la calle cruzada.
+fn emt_crossings() -> Vec<u8> {
+    zip_of(&[
+        ("agency.txt", AGENCY),
+        ("calendar.txt", CAL),
+        (
+            "stops.txt",
+            "stop_id,stop_name,stop_lat,stop_lon\n\
+             200,Sol - Sevilla,40.4170,-3.7030\n201,Sevilla,40.4172,-3.7020\n202,Callao,40.4200,-3.7060\n",
+        ),
+        (
+            "routes.txt",
+            "route_id,agency_id,route_short_name,route_long_name,route_type\n5,A,5,Sol - Callao,3\n",
+        ),
+        ("trips.txt", "route_id,service_id,trip_id\n5,S,B5\n"),
+        (
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             B5,08:00:00,08:00:00,200,1\nB5,08:02:00,08:02:00,201,2\nB5,08:05:00,08:05:00,202,3\n",
+        ),
+    ])
+}
+
+#[test]
+fn a_crossing_stop_keeps_its_name_and_not_the_cross_street() {
+    use egtrans_core::planner::PlanNetwork;
+    let (_d, conn) = setup(&[("emt-madrid", emt_crossings())]);
+    let hits = planner::search_places_in(&conn, "sol", 5, PlanNetwork::Bus).unwrap();
+    assert_eq!(hits[0].name, "Sol - Sevilla", "{hits:?}");
+    assert!(
+        !stops_of(&hits[0].place).contains(&("emt-madrid".into(), "201".into())),
+        "«Sevilla» es otra parada: {hits:?}"
+    );
+}
+
+#[test]
+fn a_place_still_works_if_one_of_its_networks_is_gone() {
+    let (_d, conn) = madrid();
+    let mut sol = planner::search_places(&conn, "sol", 10).unwrap().remove(0);
+    sol.place.stops.push(planner::PlaceStop {
+        feed_id: "emt-valencia".into(),
+        stop_id: "borrada".into(),
+    });
+    assert!(!planner::resolve(&conn, &sol.place).unwrap().is_empty());
+}

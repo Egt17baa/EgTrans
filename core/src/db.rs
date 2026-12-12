@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS stops(
     PRIMARY KEY(feed, stop_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS stops_lat ON stops(lat, lon);
+CREATE INDEX IF NOT EXISTS stops_feed_lat ON stops(feed, lat);
 CREATE INDEX IF NOT EXISTS stops_parent ON stops(feed, parent);
 CREATE TABLE IF NOT EXISTS routes(
     feed TEXT NOT NULL,
@@ -107,6 +108,14 @@ DROP TABLE IF EXISTS tmb_stations;
 pub fn open(path: &Path) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
+    // En una base nueva (sin páginas) el espacio de lo borrado se devuelve poco a
+    // poco (`incremental_vacuum`), sin copiar la base entera a memoria como `VACUUM`.
+    let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+    if pages == 0 {
+        conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL")?;
+    }
+    // El WAL no se queda grande aunque un vaciado no pueda terminar.
+    conn.query_row("PRAGMA journal_size_limit = 8388608", [], |_| Ok(()))?;
     conn.execute_batch(SCHEMA)?;
     Ok(conn)
 }
@@ -160,21 +169,50 @@ pub fn remove_retired_feeds(conn: &Connection) -> Result<()> {
 /// Espacio libre a partir del cual se compacta la base: 8 MiB y al menos el 10 % del archivo.
 const COMPACT_MIN_FREE: i64 = 8 << 20;
 
+/// Tamaño máximo de una base antigua (sin `auto_vacuum`) que se compacta con
+/// `VACUUM`: en Android SQLite hace la copia temporal en memoria.
+const VACUUM_MAX_BYTES: i64 = 64 << 20;
+
 /// Devuelve al sistema el espacio de los datos borrados o sustituidos: vacía el
-/// diario WAL y, si queda bastante espacio libre dentro del archivo, lo compacta
-/// (`VACUUM`). Devuelve si se compactó. No debe llamarse dentro de una transacción.
+/// diario WAL y, si queda bastante espacio libre dentro del archivo, lo compacta.
+/// Devuelve si se compactó. No debe llamarse dentro de una transacción.
 pub fn compact(conn: &Connection) -> Result<bool> {
+    compact_up_to(conn, VACUUM_MAX_BYTES)
+}
+
+/// Como [`compact`], con `VACUUM` solo si la base ocupa como mucho `vacuum_max` bytes.
+pub fn compact_up_to(conn: &Connection, vacuum_max: i64) -> Result<bool> {
     let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0));
+    // Vacía el WAL antes y después: tras una importación puede ocupar tanto como los datos.
+    let checkpoint = || conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+    checkpoint()?;
     let page = pragma("page_size")?;
     let free = pragma("freelist_count")?.saturating_mul(page);
     let total = pragma("page_count")?.saturating_mul(page);
     let worth = free >= COMPACT_MIN_FREE && free.saturating_mul(10) >= total;
-    if worth {
-        conn.execute_batch("VACUUM")?;
-    }
-    // Vacía el WAL (tras una importación puede ocupar tanto como los datos).
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
-    Ok(worth)
+    let res = if !worth {
+        Ok(false)
+    } else if pragma("auto_vacuum")? == 2 {
+        incremental_vacuum(conn).map(|()| true)
+    } else if total <= vacuum_max {
+        conn.execute_batch("VACUUM").map(|()| true)
+    } else {
+        Ok(false)
+    };
+    // El segundo vaciado se hace aunque compactar haya fallado (p. ej. disco lleno).
+    let after = checkpoint();
+    let done = res?;
+    after?;
+    Ok(done)
+}
+
+/// Devuelve las páginas libres al sistema: `incremental_vacuum` libera una en cada
+/// paso, así que hay que recorrer todas sus filas.
+fn incremental_vacuum(conn: &Connection) -> rusqlite::Result<()> {
+    let mut st = conn.prepare("PRAGMA incremental_vacuum")?;
+    let mut rows = st.raw_query();
+    while rows.next()?.is_some() {}
+    Ok(())
 }
 
 pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {

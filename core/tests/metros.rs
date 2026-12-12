@@ -106,6 +106,22 @@ fn catalog_has_valencia_buses() {
     );
     assert!(gva.license.contains("CC BY"));
     assert!(gva.attribution.contains("Generalitat Valenciana"));
+    // Fórmula que piden la política de uso de València y el aviso legal de la GVA.
+    assert!(
+        emt.attribution
+            .starts_with("Fuente de los datos: Ajuntament de València – Dades Obertes")
+    );
+    assert!(
+        gva.attribution
+            .starts_with("Fuente de los datos: Generalitat Valenciana – Dades Obertes")
+    );
+    for f in [&emt, &gva] {
+        assert!(
+            f.attribution.contains("modificados por EgTrans"),
+            "{}",
+            f.attribution
+        );
+    }
 }
 
 #[test]
