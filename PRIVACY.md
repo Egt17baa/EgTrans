@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 12/12/2026 · Versión 7
+Fecha: 12/12/2026 · Versión 8
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -31,8 +31,13 @@ servicios que la descarga manual, sin enviar nada más:
   caducar.
 - El botón «Actualizar ahora» descarga, con la conexión que tengas, solo las
   redes que el aviso dice que caducan.
-- Los metros de otras ciudades no se descargan solos: solo si los descargas
-  tú en Datos (después se actualizan como los demás).
+- Los metros de otras ciudades (Bilbao, Málaga, Sevilla, FGC y, si has puesto
+  la clave del NAP, Granada) también se descargan solos, solo con wifi. Si
+  borras uno en Datos, no se vuelve a bajar.
+- En el planificador, si no hay trayecto por una línea que el CRTM publica sin
+  horarios (como la línea 3 de Metro de Madrid), la app pide al CRTM los
+  próximos trenes de la estación de origen, igual que en la pantalla de la
+  parada y solo si el tiempo real del CRTM está activado.
 
 Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
 reciben tu dirección IP y los datos técnicos de la conexión, como cualquier
@@ -75,6 +80,12 @@ terceros que recojan datos.
 
 La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite
 hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
+
+## Cambios de la versión 8
+
+- Los metros de otras ciudades se descargan solos con wifi.
+- El planificador puede consultar el tiempo real del CRTM de la estación de
+  origen (mismo servicio y mismos datos que la pantalla de la parada).
 
 ## Cambios de la versión 7
 

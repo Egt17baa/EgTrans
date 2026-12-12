@@ -1,5 +1,9 @@
 package es.egtrans.app.ui.planner
 
+import androidx.compose.foundation.layout.height
+import es.egtrans.app.ui.common.stopOfPoint
+import es.egtrans.app.ui.common.journeyMap
+import es.egtrans.app.ui.common.RailMap
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.platform.LocalUriHandler
@@ -125,6 +129,8 @@ fun PlannerScreen(vm: PlannerViewModel, onOpenStop: (String, String) -> Unit, on
             s.error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp, 8.dp)) } }
             if (s.live.isNotEmpty()) item { LiveCard(s) }
             items(s.notices) { n -> Notice(n) }
+            // Mapa del primer trayecto, sin tener que abrirlo; los demás, al abrir cada uno.
+            s.journeys.firstOrNull()?.let { j -> item(key = "mapa") { ResultMap(j, onOpenStop) } }
             itemsIndexed(s.journeys) { i, j -> JourneyCard(j) { vm.open(i) } }
             if (s.journeys.isEmpty() && !s.loading && recent.isNotEmpty()) {
                 item { SectionTitle("Recientes") }
@@ -253,6 +259,22 @@ private fun PlaceField(label: String, value: String, onChange: (String) -> Unit)
         trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Clear, "Borrar $label") } },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+@Composable
+private fun ResultMap(j: Journey, onOpenStop: (String, String) -> Unit) {
+    val map = remember(j) { journeyMap(j) }
+    if (map.path.size < 2) return
+    GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        RailMap(
+            points = map.points,
+            modifier = Modifier.fillMaxWidth().height(220.dp),
+            path = map.path,
+            pathColor = map.color,
+            fitTo = map.path,
+            onPointClick = { id -> stopOfPoint(id)?.let { (feed, stop) -> onOpenStop(feed, stop) } },
+        )
+    }
 }
 
 /** Sugerencias justo debajo del campo que se escribe, para que el teclado no las tape. */
