@@ -230,7 +230,8 @@ pub fn plan_with(
     }
     check_window(conn, &from_stops, time)?;
     check_window(conn, &to_stops, time)?;
-    let missing = lines_without_timetables(conn, origin, destination, &from_stops, &to_stops)?;
+    let missing =
+        lines_without_timetables(conn, origin, destination, &from_stops, &to_stops, &allowed)?;
     let notices = notices(&missing);
 
     let mut stops = StopIndex::default();
@@ -289,21 +290,24 @@ pub fn plan_with(
     };
     let found = alternatives(&net, sources, targets, start, start + WINDOW_S, max);
     if found.is_empty() {
-        return Err(CoreError::not_found(if missing.is_empty() {
+        // Solo se culpa a esas líneas si el origen o el destino no tienen ningún otro tren.
+        let blame = !missing.is_empty()
+            && (!has_timetables(conn, &from_stops)? || !has_timetables(conn, &to_stops)?);
+        return Err(CoreError::not_found(if !blame {
             if arrive_by {
                 "No hay trayectos que lleguen en las 2 horas anteriores".to_string()
             } else {
                 "No hay trayectos en las próximas 2 horas".to_string()
             }
         } else {
-            let (word, lines) = if missing.len() == 1 {
-                ("la línea", &missing[..])
+            let word = if missing.len() == 1 {
+                "la línea"
             } else {
-                ("las líneas", &missing[..])
+                "las líneas"
             };
             format!(
-                "No se puede calcular: el CRTM no publica los horarios de {word} {}. Sus próximos trenes, en tiempo real, salen en la parada.",
-                join_lines(lines)
+                "No se puede calcular: el CRTM no publica los horarios de {word} {}. Consulta sus próximos trenes en tiempo real en la parada.",
+                join_lines(&missing)
             )
         }));
     }
@@ -449,6 +453,7 @@ fn lines_without_timetables(
     destination: &PlaceRef,
     from_stops: &[(String, String)],
     to_stops: &[(String, String)],
+    allowed: &[&str],
 ) -> Result<Vec<String>> {
     let mut st = conn.prepare_cached(
         "SELECT DISTINCT COALESCE(NULLIF(r.short_name, ''), r.route_id)
@@ -456,7 +461,11 @@ fn lines_without_timetables(
          WHERE li.feed = ?1 AND li.stop_id = ?2
            AND NOT EXISTS (SELECT 1 FROM trips t WHERE t.feed = r.feed AND t.route_id = r.route_id)",
     )?;
-    let places = origin.stops.iter().chain(&destination.stops);
+    let places = origin
+        .stops
+        .iter()
+        .chain(&destination.stops)
+        .filter(|p| allowed.contains(&p.feed_id.as_str()));
     let stops: BTreeSet<(&str, &str)> = places
         .map(|p| (p.feed_id.as_str(), p.stop_id.as_str()))
         .chain(
@@ -475,6 +484,18 @@ fn lines_without_timetables(
     let mut lines: Vec<String> = lines.into_iter().collect();
     lines.sort_by_key(|l| natural_key(l));
     Ok(lines)
+}
+
+/// Si alguna de `stops` tiene trenes con horario.
+fn has_timetables(conn: &Connection, stops: &[(String, String)]) -> Result<bool> {
+    let mut st =
+        conn.prepare_cached("SELECT 1 FROM stop_times WHERE feed = ?1 AND stop_id = ?2 LIMIT 1")?;
+    for (feed, stop) in stops {
+        if st.exists(params![feed, stop])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Avisos de líneas sin horarios que pasan por el origen o el destino.

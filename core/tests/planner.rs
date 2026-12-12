@@ -835,36 +835,122 @@ fn search_only_shows_stations_of_the_chosen_network() {
     let (_d, conn) = madrid();
     let metro = planner::search_places_in(&conn, "sol", 10, planner::PlanNetwork::Metro).unwrap();
     assert_eq!(metro.len(), 1, "{metro:?}");
-    assert_eq!(
-        stops_of(&metro[0].place),
-        vec![("crtm-metro".to_string(), "par_4_1".to_string())]
-    );
+    // Las líneas que se enseñan son solo las de la red elegida.
     assert!(
         metro[0].lines.iter().all(|l| l.short_name != "C3"),
         "{:?}",
         metro[0].lines
     );
+    assert!(
+        metro[0].lines.iter().any(|l| l.short_name == "1"),
+        "{:?}",
+        metro[0].lines
+    );
     let cercanias =
         planner::search_places_in(&conn, "sol", 10, planner::PlanNetwork::Cercanias).unwrap();
-    assert_eq!(
-        stops_of(&cercanias[0].place),
-        vec![("renfe-cercanias".to_string(), "18000".to_string())]
+    assert!(
+        cercanias[0].lines.iter().all(|l| l.short_name != "1"),
+        "{:?}",
+        cercanias[0].lines
     );
+    // Una estación que solo tiene la otra red no sale.
+    let none =
+        planner::search_places_in(&conn, "pacifico", 10, planner::PlanNetwork::Cercanias).unwrap();
+    assert!(none.is_empty(), "{none:?}");
+}
+
+#[test]
+fn a_place_found_with_one_network_still_plans_with_another() {
+    let (_d, conn) = madrid();
+    let atocha = planner::search_places_in(&conn, "atocha", 5, planner::PlanNetwork::Metro)
+        .unwrap()
+        .remove(0);
+    let sol = planner::search_places(&conn, "sol", 5).unwrap().remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &atocha.place,
+        &sol.place,
+        at(7, 55),
+        false,
+        5,
+        planner::PlanNetwork::Cercanias,
+    )
+    .unwrap();
+    assert!(!got.is_empty());
+}
+
+#[test]
+fn a_line_without_timetables_is_not_blamed_when_the_station_has_others() {
+    let line3 = "4__3___,A,3,Villaverde Alto - Moncloa,1,FFE114\n";
+    let (_d, conn) = setup(&[("crtm-metro", metro_with(line3, &[]))]);
+    conn.execute(
+        "INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
+         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_1')",
+        [],
+    )
+    .unwrap();
+    let err = planner::plan(
+        &conn,
+        &place("crtm-metro", "par_4_1"),
+        &place("crtm-metro", "par_4_3"),
+        at(9, 0),
+        false,
+        5,
+    )
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("No hay trayectos en las próximas 2 horas"),
+        "{err}"
+    );
+}
+
+#[test]
+fn metro_lines_without_timetables_do_not_show_when_planning_cercanias() {
+    let line3 = "4__3___,A,3,Villaverde Alto - Moncloa,1,FFE114\n";
+    let (_d, conn) = setup(&[
+        ("crtm-metro", metro_with(line3, &[])),
+        ("renfe-cercanias", cercanias()),
+    ]);
+    conn.execute(
+        "INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
+         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_1')",
+        [],
+    )
+    .unwrap();
+    let atocha = planner::search_places(&conn, "atocha", 5)
+        .unwrap()
+        .remove(0);
+    let sol = planner::search_places(&conn, "sol", 5).unwrap().remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &atocha.place,
+        &sol.place,
+        at(7, 55),
+        false,
+        5,
+        planner::PlanNetwork::Cercanias,
+    )
+    .unwrap();
+    assert!(got[0].notices.is_empty(), "{:?}", got[0].notices);
 }
 
 #[test]
 fn no_journey_through_a_line_without_timetables_says_why() {
     let line3 = "4__3___,A,3,Villaverde Alto - Moncloa,1,FFE114\n";
     let (_d, conn) = setup(&[("crtm-metro", metro_with(line3, &[]))]);
-    conn.execute(
-        "INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
-         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_3')",
-        [],
+    // Villaverde Alto: solo pasa la línea 3, que no tiene viajes.
+    conn.execute_batch(
+        "INSERT INTO stops(feed, stop_id, name, norm, lat, lon, parent, location_type)
+         VALUES ('crtm-metro', 'par_4_9', 'Villaverde Alto', 'villaverde alto', 40.34, -3.71, NULL, 1),
+                ('crtm-metro', '4_9', 'Villaverde Alto', 'villaverde alto', 40.34, -3.71, 'par_4_9', 0);
+         INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
+         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_9');",
     )
     .unwrap();
     let err = planner::plan(
         &conn,
-        &place("crtm-metro", "par_4_3"),
+        &place("crtm-metro", "par_4_9"),
         &place("crtm-metro", "par_4_1"),
         at(7, 55),
         false,

@@ -28,10 +28,6 @@ struct Station {
     lon: f64,
 }
 
-fn feeds_in(n: usize, first: usize) -> String {
-    placeholders(n, first)
-}
-
 /// Lugares cuyo nombre coincide con `query`, uniendo estaciones cercanas de otras redes.
 pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<PlaceHit>> {
     search_places_in(conn, query, limit, PlanNetwork::All)
@@ -49,11 +45,13 @@ pub fn search_places_in(
     if words.is_empty() || limit == 0 {
         return Ok(vec![]);
     }
-    let all = planner_feeds(network);
-    let n = all.len();
+    let chosen = planner_feeds(network);
+    let n = chosen.len();
     if n == 0 {
         return Ok(vec![]);
     }
+    // Se agrupa con todas las redes para que un lugar sea el mismo con cualquier selector.
+    let all = planner_feeds(PlanNetwork::All);
     let first_word = 3 + n;
     let all_words = words_condition("s.norm", first_word, words.len());
     let sql = format!(
@@ -62,11 +60,11 @@ pub fn search_places_in(
            AND s.lat IS NOT NULL AND s.lon IS NOT NULL AND {STATION}
          ORDER BY (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name), s.feed
          LIMIT ?2",
-        feeds = feeds_in(n, 3),
+        feeds = placeholders(n, 3),
     );
     let fetch = i64::from(limit).saturating_mul(4);
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&q, &fetch];
-    args.extend(all.iter().map(|f| f as &dyn rusqlite::ToSql));
+    args.extend(chosen.iter().map(|f| f as &dyn rusqlite::ToSql));
     args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
     let mut st = conn.prepare(&sql)?;
     let candidates: Vec<Station> = st
@@ -97,7 +95,7 @@ pub fn search_places_in(
         for g in &group {
             used.insert((g.feed.clone(), g.stop_id.clone()));
         }
-        out.push(hit(conn, &group)?);
+        out.push(hit(conn, &group, &chosen)?);
     }
     Ok(out)
 }
@@ -110,7 +108,7 @@ fn neighbours(conn: &Connection, s: &Station, feeds: &[&str]) -> Result<Vec<Stat
          WHERE s.feed IN ({feeds}) AND s.lat BETWEEN ?1 AND ?2 AND s.lon BETWEEN ?3 AND ?4
            AND {STATION}
          ORDER BY s.feed, s.stop_id",
-        feeds = feeds_in(feeds.len(), 5),
+        feeds = placeholders(feeds.len(), 5),
     );
     let mut st = conn.prepare_cached(&sql)?;
     let (a, b, c, d) = (s.lat - dlat, s.lat + dlat, s.lon - dlon, s.lon + dlon);
@@ -151,7 +149,8 @@ fn row_to_station(r: &rusqlite::Row<'_>) -> rusqlite::Result<Station> {
     })
 }
 
-fn hit(conn: &Connection, group: &[Station]) -> Result<PlaceHit> {
+/// Lugar del grupo; solo enseña las líneas de las redes `shown`.
+fn hit(conn: &Connection, group: &[Station], shown: &[&str]) -> Result<PlaceHit> {
     let first = &group[0];
     let name = group
         .iter()
@@ -167,7 +166,7 @@ fn hit(conn: &Connection, group: &[Station]) -> Result<PlaceHit> {
          JOIN routes r ON r.feed = sr.feed AND r.route_id = sr.route_id
          WHERE s.feed = ?1 AND (s.stop_id = ?2 OR s.parent = ?2)",
     )?;
-    for g in group {
+    for g in group.iter().filter(|g| shown.contains(&g.feed.as_str())) {
         let rows = st.query_map(params![g.feed, g.stop_id], |r| {
             let short: Option<String> = r.get(0)?;
             let long: Option<String> = r.get(1)?;
