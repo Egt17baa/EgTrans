@@ -382,13 +382,14 @@ impl EgTrans {
     }
 
     /// Estaciones de Cercanías y metro que coinciden con la búsqueda, agrupadas por
-    /// lugar («Sol» junta la de Cercanías y la de Metro).
+    /// lugar («Sol» junta la de Cercanías y la de Metro), solo de las redes de `network`.
     pub fn search_places(
         &self,
         query: String,
         limit: u32,
+        network: crate::planner::PlanNetwork,
     ) -> Result<Vec<crate::planner::PlaceHit>> {
-        crate::planner::search_places(&lock(&self.conn), &query, limit)
+        crate::planner::search_places_in(&lock(&self.conn), &query, limit, network)
     }
 
     /// Trayectos de un lugar a otro combinando Cercanías y metros. `time` es la hora de

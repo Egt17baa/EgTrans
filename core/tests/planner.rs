@@ -642,11 +642,11 @@ fn engine_plans_with_the_public_api() {
             .unwrap();
     }
     let from = engine
-        .search_places("guadalajara".into(), 5)
+        .search_places("guadalajara".into(), 5, planner::PlanNetwork::All)
         .unwrap()
         .remove(0);
     let to = engine
-        .search_places("pacifico".into(), 5)
+        .search_places("pacifico".into(), 5, planner::PlanNetwork::All)
         .unwrap()
         .remove(0);
     // Hoy (la importación usa la fecha real), a las 06:50.
@@ -828,4 +828,52 @@ fn just_after_midnight_the_previous_service_day_counts() {
         5,
     );
     assert!(!matches!(&got, Err(CoreError::Data { .. })), "{got:?}");
+}
+
+#[test]
+fn search_only_shows_stations_of_the_chosen_network() {
+    let (_d, conn) = madrid();
+    let metro = planner::search_places_in(&conn, "sol", 10, planner::PlanNetwork::Metro).unwrap();
+    assert_eq!(metro.len(), 1, "{metro:?}");
+    assert_eq!(
+        stops_of(&metro[0].place),
+        vec![("crtm-metro".to_string(), "par_4_1".to_string())]
+    );
+    assert!(
+        metro[0].lines.iter().all(|l| l.short_name != "C3"),
+        "{:?}",
+        metro[0].lines
+    );
+    let cercanias =
+        planner::search_places_in(&conn, "sol", 10, planner::PlanNetwork::Cercanias).unwrap();
+    assert_eq!(
+        stops_of(&cercanias[0].place),
+        vec![("renfe-cercanias".to_string(), "18000".to_string())]
+    );
+}
+
+#[test]
+fn no_journey_through_a_line_without_timetables_says_why() {
+    let line3 = "4__3___,A,3,Villaverde Alto - Moncloa,1,FFE114\n";
+    let (_d, conn) = setup(&[("crtm-metro", metro_with(line3, &[]))]);
+    conn.execute(
+        "INSERT INTO line_itineraries(feed, route_id, itinerary, direction, seq, stop_id)
+         VALUES ('crtm-metro', '4__3___', 'I1', 1, 1, 'par_4_3')",
+        [],
+    )
+    .unwrap();
+    let err = planner::plan(
+        &conn,
+        &place("crtm-metro", "par_4_3"),
+        &place("crtm-metro", "par_4_1"),
+        at(7, 55),
+        false,
+        5,
+    )
+    .unwrap_err();
+    let msg = err.to_string();
+    assert!(
+        msg.contains("línea 3") && msg.contains("CRTM") && msg.contains("tiempo real"),
+        "{msg}"
+    );
 }

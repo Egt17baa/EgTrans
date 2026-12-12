@@ -28,19 +28,32 @@ struct Station {
     lon: f64,
 }
 
-fn feeds_in(first: usize) -> String {
-    placeholders(planner_feeds(PlanNetwork::All).len(), first)
+fn feeds_in(n: usize, first: usize) -> String {
+    placeholders(n, first)
 }
 
 /// Lugares cuyo nombre coincide con `query`, uniendo estaciones cercanas de otras redes.
 pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<PlaceHit>> {
+    search_places_in(conn, query, limit, PlanNetwork::All)
+}
+
+/// Como [`search_places`], pero solo con estaciones de las redes de `network`.
+pub fn search_places_in(
+    conn: &Connection,
+    query: &str,
+    limit: u32,
+    network: PlanNetwork,
+) -> Result<Vec<PlaceHit>> {
     let q = normalize(query);
     let words = search_words(query);
     if words.is_empty() || limit == 0 {
         return Ok(vec![]);
     }
-    let all = planner_feeds(PlanNetwork::All);
+    let all = planner_feeds(network);
     let n = all.len();
+    if n == 0 {
+        return Ok(vec![]);
+    }
     let first_word = 3 + n;
     let all_words = words_condition("s.norm", first_word, words.len());
     let sql = format!(
@@ -49,7 +62,7 @@ pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<P
            AND s.lat IS NOT NULL AND s.lon IS NOT NULL AND {STATION}
          ORDER BY (s.norm LIKE ?1 || '%') DESC, (s.norm LIKE '% ' || ?1 || '%') DESC, length(s.name), s.feed
          LIMIT ?2",
-        feeds = feeds_in(3),
+        feeds = feeds_in(n, 3),
     );
     let fetch = i64::from(limit).saturating_mul(4);
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&q, &fetch];
@@ -70,7 +83,7 @@ pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<P
             continue;
         }
         let mut group = vec![c.clone()];
-        for other in neighbours(conn, &c)? {
+        for other in neighbours(conn, &c, &all)? {
             if (other.feed != c.feed || other.stop_id != c.stop_id)
                 && same_place(&c.norm, &other.norm)
                 && !used.contains(&(other.feed.clone(), other.stop_id.clone()))
@@ -90,20 +103,19 @@ pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<P
 }
 
 /// Estaciones del planificador a menos de [`GROUP_RADIUS_M`] de `s`.
-fn neighbours(conn: &Connection, s: &Station) -> Result<Vec<Station>> {
+fn neighbours(conn: &Connection, s: &Station, feeds: &[&str]) -> Result<Vec<Station>> {
     let (dlat, dlon) = bbox(s.lat, GROUP_RADIUS_M);
     let sql = format!(
         "SELECT s.feed, s.stop_id, s.name, s.norm, s.lat, s.lon FROM stops s
          WHERE s.feed IN ({feeds}) AND s.lat BETWEEN ?1 AND ?2 AND s.lon BETWEEN ?3 AND ?4
            AND {STATION}
          ORDER BY s.feed, s.stop_id",
-        feeds = feeds_in(5),
+        feeds = feeds_in(feeds.len(), 5),
     );
     let mut st = conn.prepare_cached(&sql)?;
     let (a, b, c, d) = (s.lat - dlat, s.lat + dlat, s.lon - dlon, s.lon + dlon);
-    let all = planner_feeds(PlanNetwork::All);
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&a, &b, &c, &d];
-    args.extend(all.iter().map(|f| f as &dyn rusqlite::ToSql));
+    args.extend(feeds.iter().map(|f| f as &dyn rusqlite::ToSql));
     let rows: Vec<Station> = st
         .query_map(args.as_slice(), row_to_station)?
         .collect::<rusqlite::Result<_>>()?;

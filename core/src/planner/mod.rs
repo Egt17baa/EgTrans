@@ -18,7 +18,7 @@ use crate::timeutil::{add_days, date_to_int, local_date, zoned};
 use raptor::{Network, RawLeg};
 use timetable::TripRun;
 
-pub use places::{resolve, search_places};
+pub use places::{resolve, search_places, search_places_in};
 
 /// Ventana de salidas que se buscan (en «llegar a las…», de llegadas).
 const WINDOW_S: i64 = 2 * 3600;
@@ -230,7 +230,8 @@ pub fn plan_with(
     }
     check_window(conn, &from_stops, time)?;
     check_window(conn, &to_stops, time)?;
-    let notices = notices(conn, origin, destination, &from_stops, &to_stops)?;
+    let missing = lines_without_timetables(conn, origin, destination, &from_stops, &to_stops)?;
+    let notices = notices(&missing);
 
     let mut stops = StopIndex::default();
     let from_idx: Vec<usize> = from_stops
@@ -288,15 +289,23 @@ pub fn plan_with(
     };
     let found = alternatives(&net, sources, targets, start, start + WINDOW_S, max);
     if found.is_empty() {
-        return Err(CoreError::not_found(
-            notices.first().cloned().unwrap_or_else(|| {
-                if arrive_by {
-                    "No hay trayectos que lleguen en las 2 horas anteriores".to_string()
-                } else {
-                    "No hay trayectos en las próximas 2 horas".to_string()
-                }
-            }),
-        ));
+        return Err(CoreError::not_found(if missing.is_empty() {
+            if arrive_by {
+                "No hay trayectos que lleguen en las 2 horas anteriores".to_string()
+            } else {
+                "No hay trayectos en las próximas 2 horas".to_string()
+            }
+        } else {
+            let (word, lines) = if missing.len() == 1 {
+                ("la línea", &missing[..])
+            } else {
+                ("las líneas", &missing[..])
+            };
+            format!(
+                "No se puede calcular: el CRTM no publica los horarios de {word} {}. Sus próximos trenes, en tiempo real, salen en la parada.",
+                join_lines(lines)
+            )
+        }));
     }
     let mut routes = RouteCache::default();
     found
@@ -433,8 +442,8 @@ fn check_window(conn: &Connection, stops: &[(String, String)], time: i64) -> Res
     Err(CoreError::data("Descarga horarios para ese día en Datos"))
 }
 
-/// Avisos de líneas sin horarios que pasan por el origen o el destino.
-fn notices(
+/// Líneas sin horarios que pasan por el origen o el destino.
+fn lines_without_timetables(
     conn: &Connection,
     origin: &PlaceRef,
     destination: &PlaceRef,
@@ -465,14 +474,28 @@ fn notices(
     }
     let mut lines: Vec<String> = lines.into_iter().collect();
     lines.sort_by_key(|l| natural_key(l));
-    Ok(lines
-        .into_iter()
+    Ok(lines)
+}
+
+/// Avisos de líneas sin horarios que pasan por el origen o el destino.
+fn notices(lines: &[String]) -> Vec<String> {
+    lines
+        .iter()
         .map(|l| {
             format!(
                 "La línea {l} no tiene horarios en los datos del CRTM; puede haber un camino más corto por ella."
             )
         })
-        .collect())
+        .collect()
+}
+
+/// «3», «3 y 5», «3, 5 y 7».
+fn join_lines(lines: &[String]) -> String {
+    match lines {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} y {last}", rest.join(", ")),
+    }
 }
 
 fn installed_feeds(conn: &Connection, allowed: &[&'static str]) -> Result<Vec<&'static str>> {
