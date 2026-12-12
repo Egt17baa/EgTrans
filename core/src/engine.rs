@@ -211,6 +211,7 @@ impl EgTrans {
     pub fn with_system_roots(data_dir: String, system_roots: Vec<Vec<u8>>) -> Result<Arc<Self>> {
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir)?;
+        remove_leftover_downloads(&data_dir);
         let conn = crate::db::open(&data_dir.join("egtrans.sqlite"))?;
         // Limpieza de las redes retiradas del catálogo: si falla (disco lleno,
         // base ocupada), la app arranca igual y se reintenta en el siguiente arranque.
@@ -223,6 +224,14 @@ impl EgTrans {
             emt_token: Mutex::new(TokenCache::default()),
             crtm: Mutex::new(crtm::CrtmCache::default()),
         }))
+    }
+
+    /// Recupera el espacio en disco de los datos borrados o sustituidos. Si la base
+    /// está ocupada se deja para la próxima vez: no estropea nada.
+    fn compact(&self) {
+        if let Ok(conn) = crate::db::open(&self.db_path()) {
+            let _ = crate::db::compact(&conn);
+        }
     }
 
     /// Catálogo de fuentes con su estado de descarga.
@@ -297,6 +306,10 @@ impl EgTrans {
             let _ = crate::db::open(&self.db_path())
                 .and_then(|conn| itineraries::refresh(&conn, &feed_id, keep.itineraries, &fetch));
         }
+        if res.is_ok() {
+            listener.on_progress("liberando espacio".into(), 0, 1);
+            self.compact();
+        }
         listener.on_progress("listo".into(), 1, 1);
         res
     }
@@ -320,6 +333,9 @@ impl EgTrans {
             listener.as_ref(),
             &keep,
         );
+        if res.is_ok() {
+            self.compact();
+        }
         listener.on_progress("listo".into(), 1, 1);
         res
     }
@@ -329,6 +345,8 @@ impl EgTrans {
         conn.execute_batch("BEGIN")?;
         crate::db::delete_feed(&conn, &feed_id)?;
         conn.execute_batch("COMMIT")?;
+        // Borrar una red libera su espacio en el disco del móvil.
+        let _ = crate::db::compact(&conn);
         Ok(())
     }
 
@@ -637,5 +655,18 @@ impl EgTrans {
         let (tok, ttl) = emt::parse_login(&v?)?;
         cache.put(owner, tok.clone(), ttl, t);
         Ok(tok)
+    }
+}
+
+/// Borra las descargas que quedaron a medias (la app se cerró mientras bajaba una red).
+fn remove_leftover_downloads(dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let path = e.path();
+        if path.extension().is_some_and(|x| x == "download") && path.is_file() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }

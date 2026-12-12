@@ -44,24 +44,33 @@ pub enum PlanNetwork {
     Cercanias,
     /// Cualquier metro, metro ligero o tranvía de las redes de metro.
     Metro,
+    /// Cualquier red de autobuses urbanos o interurbanos.
+    Bus,
 }
 
 impl PlanNetwork {
     fn includes(self, mode: TransportMode) -> bool {
         let cercanias = mode == TransportMode::Cercanias;
         let metro = matches!(mode, TransportMode::Metro | TransportMode::MetroLigero);
+        let bus = matches!(
+            mode,
+            TransportMode::BusUrbano | TransportMode::BusInterurbano
+        );
         match self {
             Self::All => cercanias || metro,
             Self::Cercanias => cercanias,
             Self::Metro => metro,
+            Self::Bus => bus,
         }
     }
 
+    /// Lo que le falta a un lugar: «estación de metro», «parada de autobús».
     fn label(self) -> &'static str {
         match self {
-            Self::All => "Cercanías ni metro",
-            Self::Cercanias => "Cercanías",
-            Self::Metro => "metro",
+            Self::All => "estación de Cercanías ni metro",
+            Self::Cercanias => "estación de Cercanías",
+            Self::Metro => "estación de metro",
+            Self::Bus => "parada de autobús",
         }
     }
 }
@@ -72,6 +81,16 @@ pub fn planner_feed_ids(network: PlanNetwork) -> Vec<String> {
     planner_feeds(network)
         .into_iter()
         .map(String::from)
+        .collect()
+}
+
+/// Todas las redes que puede usar el planificador, con cualquier selector: los
+/// lugares se agrupan con ellas para que sean los mismos con cualquiera.
+pub(crate) fn every_planner_feed() -> Vec<&'static str> {
+    crate::catalog::FEEDS
+        .iter()
+        .filter(|f| PlanNetwork::All.includes(f.mode) || PlanNetwork::Bus.includes(f.mode))
+        .map(|f| f.id)
         .collect()
 }
 
@@ -546,7 +565,7 @@ fn only_in(
     if kept.is_empty() {
         let name = place_name(conn, place)?;
         return Err(CoreError::not_found(format!(
-            "«{name}» no tiene estación de {}",
+            "«{name}» no tiene {}",
             network.label()
         )));
     }
