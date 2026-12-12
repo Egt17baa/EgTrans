@@ -42,4 +42,16 @@ class PlannerFormatTest {
         val sorted = PlannerFormat.sortedByDistance(places, 39.428, -0.417) { it.second }
         assertEquals(listOf("Valencia", "Madrid"), sorted.map { it.first })
     }
+
+    @Test fun etiquetasDeLasRedes() {
+        assertEquals("Todo", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.ALL))
+        assertEquals("Cercanías", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
+        assertEquals("Metro", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.METRO))
+        assertEquals(
+            "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC.",
+            PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.METRO),
+        )
+        assertEquals("Cualquier núcleo de Cercanías.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
+        assertEquals("Cercanías y metros, combinados.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.ALL))
+    }
 }

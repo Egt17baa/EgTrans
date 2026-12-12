@@ -23,9 +23,11 @@ import uniffi.egtrans_core.Journey
 import uniffi.egtrans_core.PlaceHit
 import uniffi.egtrans_core.PlaceRef
 import uniffi.egtrans_core.PlaceStop
+import uniffi.egtrans_core.PlanNetwork
+import uniffi.egtrans_core.plannerFeedIds
 
-/** Redes que usa el planificador: trenes de cercanías y metros. */
-val PLANNER_FEEDS = setOf("renfe-cercanias", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "tmb-metro")
+/** Redes que usa el planificador con [network] (salen del catálogo del núcleo). */
+fun plannerFeeds(network: PlanNetwork): Set<String> = plannerFeedIds(network).toSet()
 
 enum class Field { ORIGIN, DESTINATION }
 
@@ -44,6 +46,8 @@ data class PlannerUiState(
     /** null = ahora. */
     val timeEpoch: Long? = null,
     val arriveBy: Boolean = false,
+    /** Redes del cálculo: todas, solo Cercanías o solo metros. */
+    val network: PlanNetwork = PlanNetwork.ALL,
     val loading: Boolean = false,
     val journeys: List<Journey> = emptyList(),
     val notices: List<String> = emptyList(),
@@ -72,7 +76,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
     /** Vuelve a mirar si hay alguna red del planificador descargada (al volver de «Datos»). */
     fun refreshNetworks() {
         viewModelScope.launch {
-            val any = runCatching { repo.feeds().any { it.installed && it.id in PLANNER_FEEDS } }.getOrDefault(true)
+            val any = runCatching { repo.feeds().any { it.installed && it.id in plannerFeeds(PlanNetwork.ALL) } }.getOrDefault(true)
             _state.update { it.copy(hasNetworks = any) }
         }
     }
@@ -132,13 +136,25 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
 
     fun setArriveBy(on: Boolean) = _state.update { it.copy(arriveBy = on) }
 
+    /** Cambia las redes del cálculo y, si ya hay resultados, vuelve a calcular. */
+    fun setNetwork(network: PlanNetwork) {
+        val before = _state.value
+        if (before.network == network) return
+        _state.update { it.copy(network = network) }
+        if (before.journeys.isNotEmpty() || before.error != null) calculate()
+    }
+
     /** La estación del planificador más cercana a una posición, como origen. */
     fun useNearby(field: Field, lat: Double, lon: Double) {
         viewModelScope.launch {
             try {
-                val stop = repo.nearbyStations(lat, lon, PLANNER_FEEDS).firstOrNull()
+                val stop = repo.nearbyStations(lat, lon, plannerFeeds(_state.value.network)).firstOrNull()
                 if (stop == null) {
-                    _state.update { it.copy(error = "No hay estaciones de tren o metro cerca.") }
+                    _state.update { it.copy(error = when (_state.value.network) {
+                        PlanNetwork.CERCANIAS -> "No hay estaciones de Cercanías cerca."
+                        PlanNetwork.METRO -> "No hay estaciones de metro cerca."
+                        PlanNetwork.ALL -> "No hay estaciones de tren o metro cerca."
+                    }) }
                 } else {
                     set(field, PlaceChoice(stop.name, PlaceRef(listOf(PlaceStop(stop.feedId, stop.stopId))), stop.lat, stop.lon))
                 }
@@ -164,7 +180,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
         _state.update { it.copy(loading = true, error = null, journeys = emptyList(), notices = emptyList(), selected = null, editing = null, hits = emptyList()) }
         planJob = viewModelScope.launch {
             try {
-                val js = repo.planJourneys(origin.place, destination.place, s.timeEpoch ?: nowEpoch(), s.arriveBy)
+                val js = repo.planJourneys(origin.place, destination.place, s.timeEpoch ?: nowEpoch(), s.arriveBy, s.network)
                 _state.update { it.copy(loading = false, journeys = js, notices = js.firstOrNull()?.notices.orEmpty()) }
                 runCatching {
                     settings.addRecentTrip(

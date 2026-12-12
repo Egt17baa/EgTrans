@@ -2,6 +2,7 @@ package es.egtrans.app.ui.planner
 
 import es.egtrans.app.ui.common.MADRID
 import es.egtrans.app.ui.common.hhmm
+import uniffi.egtrans_core.PlanNetwork
 import java.time.Instant
 import java.time.LocalTime
 import java.time.ZoneOffset
@@ -9,6 +10,20 @@ import kotlin.math.cos
 
 /** Textos del planificador (funciones puras, sin Android). */
 object PlannerFormat {
+    /** Texto del selector de redes. */
+    fun networkLabel(n: PlanNetwork): String = when (n) {
+        PlanNetwork.ALL -> "Todo"
+        PlanNetwork.CERCANIAS -> "Cercanías"
+        PlanNetwork.METRO -> "Metro"
+    }
+
+    /** Explicación corta bajo el selector. */
+    fun networkHint(n: PlanNetwork): String = when (n) {
+        PlanNetwork.ALL -> "Cercanías y metros, combinados."
+        PlanNetwork.CERCANIAS -> "Cualquier núcleo de Cercanías."
+        PlanNetwork.METRO -> "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC."
+    }
+
     private fun minutes(seconds: Long): Long = (seconds.coerceAtLeast(0) + 59) / 60
 
     /** «14 min», «1 h 05 min», «2 h». */

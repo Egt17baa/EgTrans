@@ -15,9 +15,11 @@ interurbanos**.
 - **Llegadas en tiempo real** de Metro, Metro Ligero, interurbanos, urbanos y
   EMT con la previsión del CRTM, y de la EMT con tu cuenta gratuita de
   MobilityLabs si la tienes.
-- **Planificador:** de una estación a otra combinando Cercanías, Metro,
-  Metro Ligero, Metrovalencia y Metro de Barcelona, con transbordos a pie y
-  hasta 5 alternativas. Se calcula en el móvil, sin conexión.
+- **Metros de otras ciudades:** Metrovalencia, Metro Bilbao, Metro de Málaga,
+  Metro de Sevilla, Metro de Granada y FGC.
+- **Planificador:** de una estación a otra con «Todo», «Cercanías» o «Metro»
+  (cualquier metro), con transbordos a pie y hasta 5 alternativas y el
+  recorrido en el mapa. Se calcula en el móvil, sin conexión.
 - **Horarios siempre al día:** se descargan solos la primera vez y se
   actualizan con wifi antes de caducar.
 - **Paradas cercanas** y **favoritas**.

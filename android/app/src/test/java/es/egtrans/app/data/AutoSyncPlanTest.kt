@@ -14,7 +14,8 @@ class AutoSyncPlanTest {
 
     private val catalog = listOf(
         feed("renfe-cercanias"), feed("renfe-ld"), feed("crtm-metro"), feed("crtm-metro-ligero"),
-        feed("fgv-metrovalencia"), feed("tmb-metro", requiresKey = true), feed("ouigo", requiresKey = true),
+        feed("fgv-metrovalencia"), feed("metro-granada", requiresKey = true), feed("ouigo", requiresKey = true),
+        feed("metro-bilbao"),
         feed("emt-madrid"), feed("crtm-interurbanos"),
     )
 
@@ -58,10 +59,10 @@ class AutoSyncPlanTest {
         assertEquals(4, plan.download.size)
     }
 
-    @Test fun tmbSoloConClave() {
-        assertFalse("tmb-metro" in planAutoSync(input()).download)
-        val withKey = catalog.map { if (it.id == "tmb-metro") it.copy(keyAvailable = true) else it }
-        assertTrue("tmb-metro" in planAutoSync(input(withKey)).download)
+    @Test fun losMetrosDeOtrasCiudadesNoSeBajanSolos() {
+        val withKey = catalog.map { if (it.requiresKey) it.copy(keyAvailable = true) else it }
+        val download = planAutoSync(input(withKey)).download
+        for (id in listOf("metro-granada", "ouigo", "metro-bilbao", "tmb-metro")) assertFalse(id, id in download)
     }
 
     @Test fun actualizaLasQueCaducanEnDosDias() {
@@ -130,29 +131,28 @@ class AutoSyncPlanTest {
     @Test fun explicitaSiFaltaOCaducaYNoSiSeApagaElInterruptor() {
         val feeds = catalog.map {
             when (it.id) {
-                "tmb-metro" -> it.copy(keyAvailable = true)
+                "metro-granada" -> it.copy(keyAvailable = true)
                 "fgv-metrovalencia" -> it.copy(installed = true, windowEnd = today.plusDays(1))
                 else -> it
             }
         }
-        assertTrue(stillWanted(input(feeds = feeds, initialDone = true, unmetered = false), "tmb-metro", explicit = true))
+        assertTrue(stillWanted(input(feeds = feeds, initialDone = true, unmetered = false), "metro-granada", explicit = true))
         assertTrue(stillWanted(input(feeds = feeds, initialDone = true, unmetered = false), "fgv-metrovalencia", explicit = true))
-        assertFalse(stillWanted(input(feeds = feeds, autoSync = false), "tmb-metro", explicit = true))
+        assertFalse(stillWanted(input(feeds = feeds, autoSync = false), "metro-granada", explicit = true))
         assertFalse(stillWanted(input(feeds = feeds), "redes-que-no-existen", explicit = true))
     }
 
     @Test fun laPreguntaDiceQueRedesFaltanConSuTamano() {
         val feeds = catalog.map {
             when (it.id) {
-                "tmb-metro" -> it.copy(keyAvailable = true, sizeMb = 40)
                 "renfe-cercanias" -> it.copy(sizeMb = 16)
                 else -> it.copy(sizeMb = 2)
             }
         }
         val plan = planAutoSync(input(feeds = feeds, unmetered = false))
         assertTrue(plan.askMobileConfirmation)
-        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "tmb-metro"), plan.pendingInitial.toSet())
-        assertEquals(16 + 4 * 2 + 40, sizeMb(feeds, plan.pendingInitial))
+        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia"), plan.pendingInitial.toSet())
+        assertEquals(16 + 4 * 2, sizeMb(feeds, plan.pendingInitial))
     }
 
     @Test fun laInicialEstaCompletaSoloSiNoFaltaNinguna() {
@@ -162,5 +162,14 @@ class AutoSyncPlanTest {
         val noMetro = catalog.map { if (it.id in INITIAL_FEEDS && it.id != "crtm-metro") it.copy(installed = true) else it }
         assertFalse(initialComplete(input(feeds = noMetro)))
         assertTrue(initialComplete(input(feeds = noMetro, deleted = setOf("crtm-metro"))))
+    }
+
+    @Test fun soloSeReintentaSiTodoFallaPorLaRedYPocasVeces() {
+        assertTrue(shouldRetry(total = 3, failed = 3, failedByNetwork = 3, attempt = 0))
+        assertTrue(shouldRetry(total = 3, failed = 3, failedByNetwork = 3, attempt = 4))
+        assertFalse(shouldRetry(total = 3, failed = 3, failedByNetwork = 3, attempt = 5))
+        assertFalse(shouldRetry(total = 3, failed = 3, failedByNetwork = 2, attempt = 0))
+        assertFalse(shouldRetry(total = 3, failed = 2, failedByNetwork = 2, attempt = 0))
+        assertFalse(shouldRetry(total = 0, failed = 0, failedByNetwork = 0, attempt = 0))
     }
 }

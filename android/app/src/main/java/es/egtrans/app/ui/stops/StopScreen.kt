@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -49,6 +50,8 @@ import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.DelayText
 import es.egtrans.app.ui.common.EmptyState
 import es.egtrans.app.ui.common.LineBadge
+import es.egtrans.app.ui.common.MapPoint
+import es.egtrans.app.ui.common.RailMap
 import es.egtrans.app.ui.common.hhmm
 import es.egtrans.app.ui.common.minutesUntil
 import es.egtrans.app.ui.common.nowEpoch
@@ -90,18 +93,17 @@ fun StopScreen(
     // null hasta leerlos: así no se consulta nada que el usuario haya desactivado.
     val emtCredsOrNull: Boolean? by settings.hasEmtCredentials.collectAsState(initial = null)
     val crtmOnOrNull: Boolean? by settings.crtmRealtime.collectAsState(initial = null)
-    val tmbCredsOrNull: Boolean? by settings.hasTmbCredentials.collectAsState(initial = null)
     var kind by remember { mutableStateOf<RealtimeKind?>(null) }
     LaunchedEffect(feedId) {
         kind = runCatching { repo.realtimeKind(feedId) }.getOrDefault(RealtimeKind.NONE)
     }
-    val ready = emtCredsOrNull != null && crtmOnOrNull != null && tmbCredsOrNull != null && kind != null
+    val ready = emtCredsOrNull != null && crtmOnOrNull != null && kind != null
     val hasEmtCreds = emtCredsOrNull == true
-    // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM. Valencia y Barcelona, su operador.
+    // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM. Valencia, su operador.
     val live: LiveSource? = kind?.takeIf { ready }?.let {
-        liveSourceFor(it, crtmOn = crtmOnOrNull == true, emtCreds = hasEmtCreds, tmbCreds = tmbCredsOrNull == true)
+        liveSourceFor(it, crtmOn = crtmOnOrNull == true, emtCreds = hasEmtCreds)
     }
-    val useCrtm = live != null && live != LiveSource.TMB_NEEDS_KEYS
+    val useCrtm = live != null
     var crtm by remember { mutableStateOf<List<CrtmArrival>?>(null) }
     var crtmOkAt by remember { mutableStateOf<Long?>(null) }
     var crtmError by remember { mutableStateOf<String?>(null) }
@@ -180,7 +182,6 @@ fun StopScreen(
             LazyColumn(Modifier.fillMaxSize()) {
                 when {
                     isEmt && hasEmtCreds -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
-                    live == LiveSource.TMB_NEEDS_KEYS -> item { TmbKeysHint() }
                     useCrtm && !crtmUnsupported && live != null -> item { CrtmSection(live, crtm, crtmOkAt, crtmError, lineColors, now) }
                     isEmt -> item { EmtSection(emt, emtError, hasEmtCreds, now) }
                 }
@@ -199,14 +200,18 @@ fun StopScreen(
                 items(departures, key = { "${it.tripId}:${it.scheduled}:${it.serviceDate}" }) { d ->
                     DepartureRow(d, now) { if (d.headwaySecs == null) onOpenTrip(d.feedId, d.tripId, d.serviceDate) }
                 }
-                item {
-                    Text(
-                        attributionFor(feedId),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                stop?.let { st ->
+                    val lat = st.lat
+                    val lon = st.lon
+                    if (lat != null && lon != null && lat.isFinite() && lon.isFinite()) item(key = "mapa") {
+                        RailMap(
+                            points = listOf(MapPoint("stop:${st.feedId}:${st.stopId}", lat, lon, null, st.name)),
+                            modifier = Modifier.fillMaxWidth().height(180.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                            fitTo = listOf(lat to lon),
+                        )
+                    }
                 }
+                item { Attribution(feedId) }
             }
         }
     }
@@ -244,22 +249,7 @@ private fun EmtSection(arrivals: List<BusArrival>?, error: String?, hasCreds: Bo
     }
 }
 
-/** Metro de Barcelona sin claves de TMB: cómo conseguirlas. */
-@Composable
-private fun TmbKeysHint() {
-    GlassCard(Modifier.padding(12.dp)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(LiveSource.TMB_NEEDS_KEYS.title, style = MaterialTheme.typography.titleSmall)
-            Text(
-                "TMB solo da el tiempo real a usuarios registrados. Crea una aplicación gratuita en developer.tmb.cat y " +
-                    "pon su app_id y app_key en «Datos» → «Metro de Barcelona (TMB)».",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-    }
-}
-
-/** Llegadas en tiempo real (CRTM, Metrovalencia o TMB), con su atribución obligatoria. */
+/** Llegadas en tiempo real (CRTM o Metrovalencia), con su atribución obligatoria. */
 @Composable
 private fun CrtmSection(source: LiveSource, arrivals: List<CrtmArrival>?, okAt: Long?, error: String?, lines: List<LineColors>, now: Long) {
     val uriHandler = LocalUriHandler.current
@@ -337,11 +327,48 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
 }
 
 /** Atribución exigida por cada fuente de datos (ver DATA_SOURCES.md). */
+/** Enlace obligatorio de la atribución: el NAP exige enlazar al Ministerio; CC BY, a la licencia. */
+fun attributionLink(feedId: String): String? = when {
+    feedId == "fgc" -> "https://creativecommons.org/licenses/by/4.0/deed.es"
+    feedId.startsWith("renfe") || feedId.startsWith("crtm") || feedId == "emt-madrid" -> null
+    feedId in setOf("fgv-metrovalencia", "metro-bilbao", "metro-malaga", "metro-sevilla") -> null
+    else -> "https://www.transportes.gob.es"
+}
+
 fun attributionFor(feedId: String): String = when {
     feedId.startsWith("renfe") -> "Origen de los datos: Renfe Operadora. Horarios procesados por EgTrans; puede haber diferencias con la información oficial."
     feedId == "emt-madrid" -> "Powered by EMT de Madrid y CRTM · datos explotados por EgTrans."
     feedId.startsWith("crtm") -> "Powered by CRTM (www.crtm.es) · datos explotados por EgTrans."
     feedId == "fgv-metrovalencia" -> "Origen de los datos: FGV. Próximas salidas: Ajuntament de València (CC BY 4.0). Datos procesados por EgTrans."
-    feedId == "tmb-metro" -> "Origen de los datos: Transports Metropolitans de Barcelona (TMB). Datos procesados por EgTrans."
+    feedId == "metro-bilbao" -> "Origen de los datos: Metro Bilbao (datos abiertos). Datos procesados por EgTrans."
+    feedId == "metro-malaga" -> "Origen de los datos: Metro de Málaga. Datos procesados por EgTrans."
+    feedId == "metro-sevilla" -> "Origen de los datos: Metro de Sevilla. Datos procesados por EgTrans."
+    feedId == "metro-granada" -> "Powered by MITRAMS (www.transportes.gob.es) · Metro de Granada (Junta de Andalucía) · datos explotados por EgTrans."
+    feedId == "fgc" -> "Datos: Ferrocarrils de la Generalitat de Catalunya (FGC), licencia CC BY 4.0. Modificados por EgTrans."
     else -> "Powered by MITRAMS (www.transportes.gob.es) · datos explotados por EgTrans."
+}
+
+/** Atribución de la fuente; si la licencia exige enlace, se puede pulsar. */
+@Composable
+private fun Attribution(feedId: String) {
+    val link = attributionLink(feedId)
+    val uriHandler = LocalUriHandler.current
+    Text(
+        attributionFor(feedId),
+        style = MaterialTheme.typography.labelSmall,
+        color = if (link != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        textDecoration = if (link != null) TextDecoration.Underline else null,
+        modifier = (
+            if (link != null) {
+                Modifier
+                    .clickable(onClickLabel = "Abrir " + link.removePrefix("https://"), role = Role.Button) {
+                        // Sin navegador instalado openUri lanza una excepción: no debe cerrar la app.
+                        runCatching { uriHandler.openUri(link) }
+                    }
+                    .minimumInteractiveComponentSize()
+            } else {
+                Modifier
+            }
+            ).padding(16.dp),
+    )
 }

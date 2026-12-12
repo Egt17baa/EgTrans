@@ -44,24 +44,16 @@ enum class LiveSource(val title: String, val credit: String, val url: String, va
         "Metrovalencia",
         "No se han podido consultar las próximas salidas de Metrovalencia.",
     ),
-    TMB(
-        "En tiempo real (TMB)", "Previsión de TMB · Transports Metropolitans de Barcelona", "https://www.tmb.cat", "TMB",
-        "No se ha podido consultar el tiempo real de TMB.",
-    ),
-
-    /** Metro de Barcelona sin claves: se explica cómo conseguirlas, sin consultar nada. */
-    TMB_NEEDS_KEYS("En tiempo real (TMB)", "", "https://developer.tmb.cat", "TMB", ""),
 }
 
 /**
  * Fuente de tiempo real de una parada. El interruptor del CRTM solo afecta al CRTM; la
  * EMT lo usa cuando no hay cuenta de MobilityLabs. null: la red no tiene tiempo real.
  */
-fun liveSourceFor(kind: RealtimeKind, crtmOn: Boolean, emtCreds: Boolean, tmbCreds: Boolean): LiveSource? = when (kind) {
+fun liveSourceFor(kind: RealtimeKind, crtmOn: Boolean, emtCreds: Boolean): LiveSource? = when (kind) {
     RealtimeKind.CRTM -> LiveSource.CRTM.takeIf { crtmOn }
     RealtimeKind.EMT_MADRID -> LiveSource.CRTM.takeIf { crtmOn && !emtCreds }
     RealtimeKind.METROVALENCIA -> LiveSource.FGV
-    RealtimeKind.TMB -> if (tmbCreds) LiveSource.TMB else LiveSource.TMB_NEEDS_KEYS
     RealtimeKind.NONE, RealtimeKind.RENFE_CERCANIAS, RealtimeKind.RENFE_LARGA_DISTANCIA -> null
 }
 
@@ -69,7 +61,7 @@ enum class CrtmFailure { UNSUPPORTED, NETWORK, AUTH }
 
 /**
  * Una parada sin código de tiempo real no es un fallo de red: simplemente no tiene esa
- * previsión. Unas claves rechazadas (TMB) tampoco: el usuario tiene que revisarlas.
+ * previsión. Unas claves rechazadas tampoco: el usuario tiene que revisarlas.
  */
 fun crtmFailure(e: Throwable): CrtmFailure = when (e) {
     is uniffi.egtrans_core.CoreException.Data -> CrtmFailure.UNSUPPORTED

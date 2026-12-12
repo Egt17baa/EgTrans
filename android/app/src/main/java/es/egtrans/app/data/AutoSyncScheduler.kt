@@ -91,14 +91,13 @@ object AutoSyncScheduler {
     /** Estado actual para [planAutoSync]. */
     suspend fun input(repo: Repository, settings: SettingsStore, unmetered: Boolean): AutoSyncInput {
         val hasNap = settings.hasNapKey.first()
-        val hasTmb = settings.hasTmbCredentials.first()
         val feeds = repo.feeds().map { f ->
             FeedState(
                 id = f.id,
                 installed = f.installed,
                 windowEnd = if (f.installed) repo.feedWindowEnd(f.id)?.let(::windowEndDate) else null,
-                requiresKey = f.requiresNapKey || f.requiresTmbKey,
-                keyAvailable = (!f.requiresNapKey || hasNap) && (!f.requiresTmbKey || hasTmb),
+                requiresKey = f.requiresNapKey,
+                keyAvailable = !f.requiresNapKey || hasNap,
                 sizeMb = f.approxSizeMb.toInt(),
             )
         }

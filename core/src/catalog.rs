@@ -205,7 +205,7 @@ pub const FEEDS: &[FeedDef] = &[
         requires_nap_key: false,
         route_types: &[],
         attribution: "Origen de los datos: Metro Bilbao (datos abiertos)",
-        license: "Datos abiertos de Metro Bilbao (metrobilbao.eus/open-data)",
+        license: "Datos abiertos de Metro Bilbao, sin licencia escrita (pendiente de confirmar)",
     },
     FeedDef {
         id: "metro-malaga",
@@ -218,7 +218,7 @@ pub const FEEDS: &[FeedDef] = &[
         requires_nap_key: false,
         route_types: &[],
         attribution: "Origen de los datos: Metro de Málaga",
-        license: "Condiciones de acceso a datos públicos de Metro de Málaga",
+        license: "Condiciones de Metro de Málaga (pendientes de confirmar)",
     },
     FeedDef {
         id: "metro-sevilla",
@@ -231,7 +231,7 @@ pub const FEEDS: &[FeedDef] = &[
         requires_nap_key: false,
         route_types: &[],
         attribution: "Origen de los datos: Metro de Sevilla",
-        license: NAP_LIC,
+        license: "Sin licencia escrita del operador; el mismo conjunto está en el NAP",
     },
     FeedDef {
         id: "metro-granada",
