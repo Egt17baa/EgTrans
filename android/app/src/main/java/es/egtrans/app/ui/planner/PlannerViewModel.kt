@@ -91,8 +91,15 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
     /** Vuelve a mirar si hay alguna red del planificador descargada (al volver de «Datos»). */
     fun refreshNetworks() {
         viewModelScope.launch {
-            val any = runCatching { repo.feeds().any { it.installed && PlanNetwork.entries.any { n -> it.id in plannerFeeds(n) } } }.getOrDefault(true)
+            val installed = runCatching { repo.feeds().filter { it.installed }.map { it.id }.toSet() }.getOrNull()
+            val any = installed?.let { ids -> PlanNetwork.entries.any { n -> ids.any { it in plannerFeeds(n) } } } ?: true
             _state.update { it.copy(hasNetworks = any) }
+            // Con solo autobuses descargados, se empieza por «Autobuses» (si el usuario aún no ha elegido nada).
+            val pristine = _state.value.let { it.network == PlanNetwork.ALL && it.origin == null && it.destination == null && it.originText.isEmpty() && it.destText.isEmpty() }
+            if (installed != null && pristine) {
+                val n = PlannerFormat.defaultNetwork(installed, plannerFeeds(PlanNetwork.ALL), plannerFeeds(PlanNetwork.BUS))
+                if (n != PlanNetwork.ALL) _state.update { it.withNetwork(n) }
+            }
         }
     }
 

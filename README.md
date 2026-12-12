@@ -90,5 +90,6 @@ Licenciado bajo **MIT** ([LICENSE-MIT](LICENSE-MIT)) **o** **Apache 2.0**
 [PRIVACY.md](PRIVACY.md) y la [nota jurídica](docs/legal/INFORME_JURIDICO.md).
 
 EgTrans es un proyecto independiente: **no está afiliado** a Renfe, ADIF,
-CRTM, Metro de Madrid, EMT, OUIGO ni iryo. La información puede contener
+CRTM, Metro de Madrid, EMT, OUIGO, iryo, el Ajuntament de València, EMT
+València ni la Generalitat Valenciana. La información puede contener
 errores; consulta siempre las fuentes oficiales.

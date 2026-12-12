@@ -20,6 +20,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectableGroup
 import android.Manifest
@@ -172,12 +173,19 @@ private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
 
     GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 PlanNetwork.entries.forEach { n ->
                     FilterChip(
                         selected = s.network == n,
                         onClick = { vm.setNetwork(n) },
-                        modifier = Modifier.semantics { role = Role.RadioButton },
+                        modifier = Modifier.semantics {
+                            role = Role.RadioButton
+                            selected = s.network == n
+                        },
                         label = { Text(PlannerFormat.networkLabel(n)) },
                     )
                 }

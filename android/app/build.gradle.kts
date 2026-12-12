@@ -26,8 +26,8 @@ android {
         applicationId = "es.egtrans.app"
         minSdk = 34
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.8.0"
+        versionCode = 13
+        versionName = "0.8.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo se empaquetan las ABIs para las que se compila el núcleo Rust:
         // si no, un móvil cargaría MapLibre de otra ABI sin libegtrans_core.

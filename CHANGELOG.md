@@ -1,5 +1,33 @@
 # Cambios
 
+## v0.8.1 — Sin publicar
+
+Correcciones de las revisiones de la 0.8.0 (ingeniero móvil, doctor Rust y
+abogado digital).
+
+- **Menos descargas:** cada red se actualiza cuando sus horarios acaban mañana,
+  no cada día (con los 3 días por defecto, cada 2 días).
+- **Espacio libre:** antes de bajar cada red se comprueba que quepa (unas 4
+  veces su tamaño más 100 MB). Si no cabe, se salta y la app avisa. La
+  actualización diaria espera a que el espacio y la batería no estén bajos.
+- **Descargas largas:** antes de los 10 minutos en que Android para un trabajo
+  en segundo plano, las redes que faltan siguen en otro trabajo.
+- **OUIGO y Metro de Granada:** si sus horarios caducan, se avisa (se
+  actualizan con un toque, porque piden la clave del NAP).
+- **Espacio en el disco sin gastar memoria:** las bases nuevas devuelven poco
+  a poco el espacio de lo borrado, sin copiar la base entera a memoria. El
+  diario se vacía aunque compactar falle. Borrar una red ya no bloquea la app
+  mientras se compacta.
+- **Planificador:** la búsqueda con autobuses es unas 50 veces más rápida. Un
+  lugar como «Sol - Sevilla» ya no se llama «Sevilla» ni se junta con la calle
+  cruzada. Si solo tienes autobuses descargados, empieza en «Autobuses». Un
+  lugar sigue funcionando aunque se borre una de sus redes.
+- **Atribución:** los autobuses de València y de la Generalitat citan su fuente
+  («Fuente de los datos: … – Dades Obertes», CC BY 4.0 con enlace) y la fecha
+  en que se obtuvieron los datos, y no al Ministerio. «Acerca de», README,
+  PRIVACY y DATA_SOURCES lo recogen, con el aviso de que la app no está
+  afiliada ni patrocinada por esas administraciones.
+
 ## v0.8.0 — Sin publicar
 
 ### Novedades

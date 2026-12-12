@@ -52,6 +52,7 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
     var expiring by remember { mutableStateOf<List<String>>(emptyList()) }
     var expiringMb by remember { mutableIntStateOf(0) }
     val running by remember { AutoSyncScheduler.activeDownload(context) }.collectAsStateWithLifecycle(initialValue = null)
+    val noSpace by app.settings.noSpace.collectAsStateWithLifecycle(initialValue = emptySet())
 
     // Al abrir la app: descarga inicial o de las redes que faltan, una vez por proceso.
     LaunchedEffect(Unit) {
@@ -118,6 +119,15 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
                 if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
             }
+        }
+    } else if (noSpace.isNotEmpty()) {
+        GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Text(
+                "Falta espacio en el móvil para descargar los horarios de " +
+                    "${noSpace.joinToString(", ") { networkLabel(it, it) }}. Libera espacio y se descargarán solos.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(12.dp),
+            )
         }
     } else if (expiring.isNotEmpty()) {
         GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {

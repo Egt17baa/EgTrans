@@ -97,6 +97,11 @@ fun StopScreen(
     LaunchedEffect(feedId) {
         kind = runCatching { repo.realtimeKind(feedId) }.getOrDefault(RealtimeKind.NONE)
     }
+    var importedAt by remember { mutableStateOf<java.time.LocalDate?>(null) }
+    LaunchedEffect(feedId) {
+        importedAt = runCatching { repo.feeds().firstOrNull { it.id == feedId }?.importedAt }.getOrNull()
+            ?.let { java.time.Instant.ofEpochSecond(it).atZone(es.egtrans.app.ui.common.MADRID).toLocalDate() }
+    }
     val ready = emtCredsOrNull != null && crtmOnOrNull != null && kind != null
     val hasEmtCreds = emtCredsOrNull == true
     // La EMT usa la cuenta de MobilityLabs si la hay; si no, el CRTM. Valencia, su operador.
@@ -211,7 +216,7 @@ fun StopScreen(
                         )
                     }
                 }
-                item { Attribution(feedId) }
+                item { Attribution(feedId, importedAt) }
             }
         }
     }
@@ -328,7 +333,7 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
 
 /** Enlace obligatorio de la atribución: el NAP exige enlazar al Ministerio; CC BY, a la licencia. */
 fun attributionLink(feedId: String): String? = when {
-    feedId == "fgc" -> "https://creativecommons.org/licenses/by/4.0/deed.es"
+    feedId in setOf("fgc", "emt-valencia", "gva-autobuses") -> "https://creativecommons.org/licenses/by/4.0/deed.es"
     feedId.startsWith("renfe") || feedId.startsWith("crtm") || feedId == "emt-madrid" -> null
     feedId in setOf("fgv-metrovalencia", "metro-bilbao", "metro-malaga", "metro-sevilla") -> null
     else -> "https://www.transportes.gob.es"
@@ -344,17 +349,25 @@ fun attributionFor(feedId: String): String = when {
     feedId == "metro-malaga" -> "Origen de los datos: Metro de Málaga. Datos procesados por EgTrans."
     feedId == "metro-sevilla" -> "Origen de los datos: Metro de Sevilla. Datos procesados por EgTrans."
     feedId == "metro-granada" -> "Powered by MITRAMS (www.transportes.gob.es) · Metro de Granada (Junta de Andalucía) · datos explotados por EgTrans."
+    feedId == "emt-valencia" -> "Fuente de los datos: Ajuntament de València – Dades Obertes. Licencia CC BY 4.0. Horarios modificados por EgTrans."
+    feedId == "gva-autobuses" -> "Fuente de los datos: Generalitat Valenciana – Dades Obertes (dadesobertes.gva.es). Licencia CC BY 4.0. Horarios modificados por EgTrans."
     feedId == "fgc" -> "Datos: Ferrocarrils de la Generalitat de Catalunya (FGC), licencia CC BY 4.0. Modificados por EgTrans."
     else -> "Powered by MITRAMS (www.transportes.gob.es) · datos explotados por EgTrans."
 }
 
+private val DATA_DATE: java.time.format.DateTimeFormatter = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")
+
+/** Añade la fecha en que se obtuvieron los datos (la piden las licencias de València y la GVA). */
+fun withDate(text: String, date: java.time.LocalDate?): String =
+    if (date == null) text else "$text · Datos obtenidos el ${DATA_DATE.format(date)}"
+
 /** Atribución de la fuente; si la licencia exige enlace, se puede pulsar. */
 @Composable
-private fun Attribution(feedId: String) {
+private fun Attribution(feedId: String, importedAt: java.time.LocalDate?) {
     val link = attributionLink(feedId)
     val uriHandler = LocalUriHandler.current
     Text(
-        attributionFor(feedId),
+        withDate(attributionFor(feedId), importedAt),
         style = MaterialTheme.typography.labelSmall,
         color = if (link != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
         textDecoration = if (link != null) TextDecoration.Underline else null,
