@@ -57,6 +57,16 @@ object ColorMath {
     }
 
     /** Color del texto sobre `bg`. */
+    /**
+     * Color de una insignia de línea que se lea sobre el fondo oscuro: los grises
+     * oscuros o medios (p. ej. la línea 6 de Metro de Madrid) se aclaran; los
+     * colores con tono se dejan como los publica el operador.
+     */
+    fun readableBadge(c: Int): Int {
+        val (h, s, l) = toHsl(c).let { Triple(it[0], it[1], it[2]) }
+        return if (s < 0.12f && l < 0.78f) hsl(h, s, 0.78f) else c
+    }
+
     fun onColor(bg: Int): Int {
         val white = 0xFFFFFFFF.toInt()
         val black = 0xFF000000.toInt()

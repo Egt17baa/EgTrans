@@ -75,8 +75,10 @@ fun modeName(mode: TransportMode): String = when (mode) {
 /** Distintivo de línea con su color oficial. */
 @Composable
 fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifier = Modifier, small: Boolean = false) {
-    val bg = parseColor(color, MaterialTheme.colorScheme.primary)
-    val fg = parseColor(textColor, Color(ColorMath.onColor(bg.toArgb())))
+    val official = parseColor(color, MaterialTheme.colorScheme.primary)
+    val bg = Color(ColorMath.readableBadge(official.toArgb()))
+    // Si se ha aclarado el gris, el texto del operador (blanco) ya no se leería.
+    val fg = if (bg == official) parseColor(textColor, Color(ColorMath.onColor(bg.toArgb()))) else Color(ColorMath.onColor(bg.toArgb()))
     Box(
         modifier
             .widthIn(min = if (small) 26.dp else 40.dp)

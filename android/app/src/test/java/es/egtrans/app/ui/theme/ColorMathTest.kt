@@ -18,4 +18,15 @@ class ColorMathTest {
     }
 
     @Test fun hslRoundTrip() = assertEquals(0xFFFF0000.toInt(), ColorMath.hsl(0f, 1f, 0.5f))
+
+    @Test fun elGrisDeLaLinea6SeAclaraParaVerseSobreElFondoOscuro() {
+        val fondo = 0xFF10142A.toInt()
+        val l6 = ColorMath.readableBadge(0xFF98989B.toInt())
+        org.junit.Assert.assertTrue(ColorMath.contrast(l6, fondo) >= 7.0)
+        org.junit.Assert.assertTrue(ColorMath.toHsl(l6)[1] < 0.1f) // sigue siendo gris
+        org.junit.Assert.assertTrue(ColorMath.contrast(l6, ColorMath.onColor(l6)) >= 4.5)
+        // Los colores con tono no se tocan (rojo de la L2, amarillo de la L3).
+        assertEquals(0xFFED1C24.toInt(), ColorMath.readableBadge(0xFFED1C24.toInt()))
+        assertEquals(0xFFFFD000.toInt(), ColorMath.readableBadge(0xFFFFD000.toInt()))
+    }
 }

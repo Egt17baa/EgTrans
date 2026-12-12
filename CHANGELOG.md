@@ -15,6 +15,8 @@
     de Metro de Madrid), lo explica y enseña sus próximos trenes en tiempo real.
 - **Metros de otras ciudades:** se descargan solos con wifi (Granada, con la
   clave del NAP), también si ya tenías la app.
+- **Insignias grises más visibles:** la línea 6 de Metro de Madrid (y otras
+  grises u oscuras) se dibuja en un gris claro con el número en negro.
 - **Líneas:** «Interurbanos de Madrid», «Urbanos de la Comunidad de Madrid» y
   «EMT Madrid».
 
