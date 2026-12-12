@@ -136,7 +136,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
     fun useNearby(field: Field, lat: Double, lon: Double) {
         viewModelScope.launch {
             try {
-                val stop = repo.nearby(lat, lon).firstOrNull { it.feedId in PLANNER_FEEDS }
+                val stop = repo.nearbyStations(lat, lon, PLANNER_FEEDS).firstOrNull()
                 if (stop == null) {
                     _state.update { it.copy(error = "No hay estaciones de tren o metro cerca.") }
                 } else {

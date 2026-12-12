@@ -134,11 +134,13 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 FeedCard(f, progress[f.id], errors[f.id], onSync = { sync(f) }, onDelete = {
                     scope.launch {
                         errors.remove(f.id)
-                        runCatching {
-                            repo.deleteFeed(f.id)
-                            // Borrada a mano: no se vuelve a descargar sola.
-                            settings.setDeletedByUser(f.id, deleted = true)
-                        }.onFailure { errors[f.id] = "No se ha podido borrar: " + it.userMessage() }
+                        // Borrada a mano: no se vuelve a descargar sola. Se marca antes de borrar para
+                        // que una descarga automática en curso ya no la vuelva a bajar.
+                        settings.setDeletedByUser(f.id, deleted = true)
+                        runCatching { repo.deleteFeed(f.id) }.onFailure {
+                            settings.setDeletedByUser(f.id, deleted = false)
+                            errors[f.id] = "No se ha podido borrar: " + it.userMessage()
+                        }
                         reload()
                     }
                 })
@@ -377,15 +379,22 @@ private fun TmbCard(repo: Repository, settings: SettingsStore) {
                                 settings.saveTmb(appId, appKey)
                                 appKey = ""
                                 repo.checkTmb()
-                                // Con las claves comprobadas, el Metro de Barcelona se descarga solo.
+                                // Con las claves comprobadas, el Metro de Barcelona se descarga solo
+                                // (devuelve su tamaño en MB, o null si no hay que descargarlo).
                                 val tmb = repo.feeds().firstOrNull { it.id == TMB_FEED }
-                                settings.autoSync.first() && tmb != null && !tmb.installed &&
+                                val queue = settings.autoSync.first() && tmb != null && !tmb.installed &&
                                     TMB_FEED !in settings.deletedByUser.first()
+                                if (queue) tmb.approxSizeMb.toInt() else null
                             }.fold(
-                                { queued ->
-                                    if (queued) AutoSyncScheduler.download(context, listOf(TMB_FEED))
-                                    if (queued) "Claves de TMB verificadas. Se está descargando el Metro de Barcelona."
-                                    else "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona."
+                                { mb ->
+                                    // Sin wifi, solo si el usuario ya aceptó descargar horarios con datos móviles.
+                                    val wifiOnly = !AutoSyncScheduler.isUnmetered(context) && !settings.mobileDownloadOk.first()
+                                    if (mb != null) AutoSyncScheduler.download(context, listOf(TMB_FEED), wifiOnly)
+                                    when {
+                                        mb == null -> "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona."
+                                        wifiOnly -> "Claves de TMB verificadas. El Metro de Barcelona (≈$mb MB) se descargará cuando tengas wifi; también puedes descargarlo ahora en la lista de redes."
+                                        else -> "Claves de TMB verificadas. Se está descargando el Metro de Barcelona."
+                                    }
                                 },
                                 { it.userMessage() },
                             )

@@ -9,11 +9,14 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 
 /** Programa la descarga inicial y la actualización diaria de horarios con WorkManager. */
@@ -46,26 +49,37 @@ object AutoSyncScheduler {
         }
     }
 
-    /**
-     * Descarga ahora lo que diga el plan. [wifiOnly] espera a una red sin medir; [manual]
-     * (botón «Actualizar ahora») trata la red como wifi aunque sean datos móviles.
-     */
-    fun runNow(context: Context, wifiOnly: Boolean, manual: Boolean = false) {
+    /** Descarga ahora lo que diga el plan. [wifiOnly] espera a una red sin medir. */
+    fun runNow(context: Context, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED).build())
-            .setInputData(workDataOf(SyncWorker.MANUAL to manual))
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).build())
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
     }
 
-    /** Descarga unas redes concretas (p. ej. el Metro de Barcelona al comprobar las claves). */
-    fun download(context: Context, feeds: List<String>) {
+    /**
+     * Descarga unas redes concretas: el Metro de Barcelona al comprobar las claves o las que
+     * caducan al pulsar «Actualizar ahora». [wifiOnly] espera a una red sin medir.
+     */
+    fun download(context: Context, feeds: List<String>, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).build())
             .setInputData(workDataOf(SyncWorker.FEEDS to feeds.toTypedArray()))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(FEEDS, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
     }
+
+    /** La descarga automática que se está ejecutando ahora (inicial, de redes o diaria), o null. */
+    fun activeDownload(context: Context): Flow<WorkInfo?> {
+        val wm = WorkManager.getInstance(context)
+        return combine(
+            wm.getWorkInfosForUniqueWorkFlow(NOW),
+            wm.getWorkInfosForUniqueWorkFlow(FEEDS),
+            wm.getWorkInfosForUniqueWorkFlow(PERIODIC),
+        ) { a, b, c -> (a + b + c).firstOrNull { it.state == WorkInfo.State.RUNNING } }
+    }
+
+    private fun network(wifiOnly: Boolean) = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
     /** ¿Red sin medir (wifi)? */
     fun isUnmetered(context: Context): Boolean {
@@ -85,6 +99,7 @@ object AutoSyncScheduler {
                 windowEnd = if (f.installed) repo.feedWindowEnd(f.id)?.let(::windowEndDate) else null,
                 requiresKey = f.requiresNapKey || f.requiresTmbKey,
                 keyAvailable = (!f.requiresNapKey || hasNap) && (!f.requiresTmbKey || hasTmb),
+                sizeMb = f.approxSizeMb.toInt(),
             )
         }
         return AutoSyncInput(

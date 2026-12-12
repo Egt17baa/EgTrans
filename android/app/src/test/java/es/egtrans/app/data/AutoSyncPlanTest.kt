@@ -111,4 +111,56 @@ class AutoSyncPlanTest {
         assertEquals(LocalDate.of(2026, 12, 14), windowEndDate(20261214))
         assertEquals(null, windowEndDate(20261340))
     }
+
+    // Justo antes de cada red se vuelve a comprobar si hace falta (dentro del cerrojo).
+
+    @Test fun borradaDuranteLaDescargaYaNoHaceFalta() {
+        val now = input(deleted = setOf("crtm-metro"))
+        assertFalse(stillWanted(now, "crtm-metro", explicit = false))
+        assertFalse(stillWanted(now, "crtm-metro", explicit = true))
+    }
+
+    @Test fun yaDescargadaPorOtroTrabajoNoSeRepite() {
+        val fresh = catalog.map { if (it.id == "renfe-cercanias") it.copy(installed = true, windowEnd = today.plusDays(10)) else it }
+        assertFalse(stillWanted(input(feeds = fresh), "renfe-cercanias", explicit = false))
+        assertFalse(stillWanted(input(feeds = fresh, initialDone = true), "renfe-cercanias", explicit = true))
+        assertTrue(stillWanted(input(feeds = fresh), "crtm-metro", explicit = false))
+    }
+
+    @Test fun explicitaSiFaltaOCaducaYNoSiSeApagaElInterruptor() {
+        val feeds = catalog.map {
+            when (it.id) {
+                "tmb-metro" -> it.copy(keyAvailable = true)
+                "fgv-metrovalencia" -> it.copy(installed = true, windowEnd = today.plusDays(1))
+                else -> it
+            }
+        }
+        assertTrue(stillWanted(input(feeds = feeds, initialDone = true, unmetered = false), "tmb-metro", explicit = true))
+        assertTrue(stillWanted(input(feeds = feeds, initialDone = true, unmetered = false), "fgv-metrovalencia", explicit = true))
+        assertFalse(stillWanted(input(feeds = feeds, autoSync = false), "tmb-metro", explicit = true))
+        assertFalse(stillWanted(input(feeds = feeds), "redes-que-no-existen", explicit = true))
+    }
+
+    @Test fun laPreguntaDiceQueRedesFaltanConSuTamano() {
+        val feeds = catalog.map {
+            when (it.id) {
+                "tmb-metro" -> it.copy(keyAvailable = true, sizeMb = 40)
+                "renfe-cercanias" -> it.copy(sizeMb = 16)
+                else -> it.copy(sizeMb = 2)
+            }
+        }
+        val plan = planAutoSync(input(feeds = feeds, unmetered = false))
+        assertTrue(plan.askMobileConfirmation)
+        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "tmb-metro"), plan.pendingInitial.toSet())
+        assertEquals(16 + 4 * 2 + 40, sizeMb(feeds, plan.pendingInitial))
+    }
+
+    @Test fun laInicialEstaCompletaSoloSiNoFaltaNinguna() {
+        assertFalse(initialComplete(input()))
+        val all = catalog.map { if (it.id in INITIAL_FEEDS) it.copy(installed = true) else it }
+        assertTrue(initialComplete(input(feeds = all)))
+        val noMetro = catalog.map { if (it.id in INITIAL_FEEDS && it.id != "crtm-metro") it.copy(installed = true) else it }
+        assertFalse(initialComplete(input(feeds = noMetro)))
+        assertTrue(initialComplete(input(feeds = noMetro, deleted = setOf("crtm-metro"))))
+    }
 }

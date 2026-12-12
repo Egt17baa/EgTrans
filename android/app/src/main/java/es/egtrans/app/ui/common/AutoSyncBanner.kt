@@ -13,9 +13,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,15 +27,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.work.WorkInfo
-import androidx.work.WorkManager
 import es.egtrans.app.EgTransApp
 import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.data.SyncWorker
 import es.egtrans.app.data.planAutoSync
+import es.egtrans.app.data.sizeMb
 import es.egtrans.app.ui.lines.networkLabel
 import es.egtrans.app.ui.theme.GlassCard
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
@@ -46,14 +46,12 @@ import kotlinx.coroutines.launch
 fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var askMobile by remember { mutableStateOf(false) }
+    // Sobrevive al giro de pantalla: la pregunta solo se hace una vez por proceso.
+    var askMobile by rememberSaveable { mutableStateOf(false) }
+    var askMb by rememberSaveable { mutableIntStateOf(0) }
     var expiring by remember { mutableStateOf<List<String>>(emptyList()) }
-    val wm = remember { WorkManager.getInstance(context) }
-    val running by remember {
-        combine(wm.getWorkInfosForUniqueWorkFlow(AutoSyncScheduler.NOW), wm.getWorkInfosForUniqueWorkFlow(AutoSyncScheduler.FEEDS)) { a, b ->
-            (a + b).firstOrNull { it.state == WorkInfo.State.RUNNING }
-        }
-    }.collectAsStateWithLifecycle(initialValue = null)
+    var expiringMb by remember { mutableIntStateOf(0) }
+    val running by remember { AutoSyncScheduler.activeDownload(context) }.collectAsStateWithLifecycle(initialValue = null)
 
     // Al abrir la app: descarga inicial o de las redes que faltan, una vez por proceso.
     LaunchedEffect(Unit) {
@@ -63,7 +61,10 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
         val plan = planAutoSync(input)
         when {
             plan.askMobileConfirmation && app.settings.wifiOnlyInitial.first() -> AutoSyncScheduler.runNow(context, wifiOnly = true)
-            plan.askMobileConfirmation -> askMobile = true
+            plan.askMobileConfirmation -> {
+                askMb = sizeMb(input.feeds, plan.pendingInitial)
+                askMobile = true
+            }
             plan.download.isNotEmpty() -> AutoSyncScheduler.runNow(context, wifiOnly = false)
             plan.markInitialDone -> app.settings.setAutoInitialDone()
         }
@@ -73,13 +74,14 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
         if (running != null) return@LaunchedEffect
         val input = runCatching { AutoSyncScheduler.input(app.repository, app.settings, AutoSyncScheduler.isUnmetered(context)) }.getOrNull() ?: return@LaunchedEffect
         expiring = if (input.autoSync) planAutoSync(input).expiringNotice else emptyList()
+        expiringMb = sizeMb(input.feeds, expiring)
     }
 
     if (askMobile) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Descargar horarios") },
-            text = { Text("Se van a descargar unos 25 MB de horarios.") },
+            text = { Text("Se van a descargar unos ${askMb.coerceAtLeast(1)} MB de horarios con datos móviles. También puedes esperar a tener wifi.") },
             confirmButton = {
                 TextButton(onClick = {
                     askMobile = false
@@ -126,9 +128,11 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = {
+                    // Solo las redes avisadas, aunque sea con datos móviles: lo ha pedido el usuario.
+                    val ids = expiring
                     expiring = emptyList()
-                    AutoSyncScheduler.runNow(context, wifiOnly = false, manual = true)
-                }) { Text("Actualizar ahora") }
+                    AutoSyncScheduler.download(context, ids, wifiOnly = false)
+                }) { Text(if (expiringMb > 0) "Actualizar ahora (≈$expiringMb MB)" else "Actualizar ahora") }
             }
         }
     }

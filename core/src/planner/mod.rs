@@ -213,10 +213,13 @@ pub fn plan(
     let found = alternatives(&net, sources, targets, start, start + WINDOW_S, max);
     if found.is_empty() {
         return Err(CoreError::not_found(
-            notices
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "No hay trayectos en las próximas 2 horas".to_string()),
+            notices.first().cloned().unwrap_or_else(|| {
+                if arrive_by {
+                    "No hay trayectos que lleguen en las 2 horas anteriores".to_string()
+                } else {
+                    "No hay trayectos en las próximas 2 horas".to_string()
+                }
+            }),
         ));
     }
     let mut routes = RouteCache::default();
@@ -278,8 +281,37 @@ fn alternatives(
         }
         t = next.saturating_add(60);
     }
-    all.truncate(max);
-    all.into_iter().map(|(_, _, _, legs)| legs).collect()
+    keep_best(all, max)
+        .into_iter()
+        .map(|(_, _, _, legs)| legs)
+        .collect()
+}
+
+/// Un trayecto candidato: (salida, llegada, transbordos, tramos).
+type Candidate = (i64, i64, usize, Vec<RawLeg>);
+
+/// Como mucho `max` trayectos, ordenados por salida, sin perder nunca el que llega antes
+/// ni el de menos transbordos.
+fn keep_best(all: Vec<Candidate>, max: usize) -> Vec<Candidate> {
+    if all.len() <= max {
+        return all;
+    }
+    let mut chosen: BTreeSet<usize> = BTreeSet::new();
+    let by = |key: fn(&Candidate) -> (i64, i64)| (0..all.len()).min_by_key(|&i| (key(&all[i]), i));
+    chosen.extend(by(|j| (j.1, j.2 as i64)));
+    chosen.extend(by(|j| (j.2 as i64, j.1)));
+    for i in 0..all.len() {
+        if chosen.len() >= max {
+            break;
+        }
+        chosen.insert(i);
+    }
+    all.into_iter()
+        .enumerate()
+        .filter(|(i, _)| chosen.contains(i))
+        .map(|(_, j)| j)
+        .take(max)
+        .collect()
 }
 
 /// Quita los trayectos que otro mejora o iguala (sale igual o más tarde, llega igual o
@@ -592,4 +624,45 @@ fn journey(
         legs,
         notices: notices.to_vec(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn j(dep: i64, arr: i64, transfers: usize) -> (i64, i64, usize, Vec<RawLeg>) {
+        (
+            dep,
+            arr,
+            transfers,
+            vec![RawLeg::Walk {
+                from: dep as usize,
+                to: arr as usize,
+                seconds: 0,
+                meters: 0,
+            }],
+        )
+    }
+
+    #[test]
+    fn trimming_keeps_the_fastest_and_the_fewest_transfers() {
+        // Seis trayectos de Pareto ordenados por salida: el directo sale el último y
+        // el que llega antes, el penúltimo. Con 5 como mucho no se pueden perder.
+        let all = vec![
+            j(0, 1000, 2),
+            j(10, 1010, 2),
+            j(20, 1020, 2),
+            j(30, 1030, 2),
+            j(40, 900, 3),
+            j(50, 1100, 0),
+        ];
+        let kept = keep_best(all, 5);
+        assert_eq!(kept.len(), 5);
+        assert!(kept.iter().any(|k| k.2 == 0), "falta el directo");
+        assert!(kept.iter().any(|k| k.1 == 900), "falta el que llega antes");
+        assert!(
+            kept.windows(2).all(|w| w[0].0 <= w[1].0),
+            "ordenados por salida"
+        );
+    }
 }

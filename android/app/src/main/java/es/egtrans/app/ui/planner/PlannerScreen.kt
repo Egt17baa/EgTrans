@@ -63,6 +63,7 @@ import es.egtrans.app.data.RecentTrip
 import es.egtrans.app.ui.common.EmptyState
 import es.egtrans.app.ui.common.LineBadge
 import es.egtrans.app.ui.common.MADRID
+import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.ui.common.currentLocation
 import es.egtrans.app.ui.common.hasLocationPermission
 import es.egtrans.app.ui.common.hhmm
@@ -86,7 +87,10 @@ fun PlannerScreen(vm: PlannerViewModel, onOpenStop: (String, String) -> Unit, on
     val s by vm.state.collectAsStateWithLifecycle()
     val recent by vm.recentTrips.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { vm.refreshNetworks() }
+    // Al entrar y cada vez que termina una descarga de horarios (p. ej. la inicial).
+    val context = LocalContext.current
+    val downloading by remember { AutoSyncScheduler.activeDownload(context) }.collectAsStateWithLifecycle(initialValue = null)
+    LaunchedEffect(downloading == null) { if (downloading == null) vm.refreshNetworks() }
 
     val selected = s.selected?.let { s.journeys.getOrNull(it) }
     if (selected != null) {

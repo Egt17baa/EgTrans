@@ -14,8 +14,8 @@
   5 últimos trayectos.
 - **Descarga automática de horarios:** al abrir la app por primera vez se
   descargan Cercanías, trenes de larga distancia, Metro y Metro Ligero de
-  Madrid y Metrovalencia (unos 25 MB). Con datos móviles pregunta antes
-  («Ahora» o «Solo con wifi»). Después, una vez al día y solo con wifi, se
+  Madrid y Metrovalencia (unos 25 MB). Con datos móviles pregunta antes,
+  diciendo cuántos MB son («Ahora» o «Solo con wifi»). Después, una vez al día y solo con wifi, se
   actualizan los horarios que caducan en 2 días o menos; si no hay wifi, avisa
   de que caducan pronto con el botón «Actualizar ahora». El Metro de Barcelona
   se descarga solo al comprobar tus claves de TMB. Se puede desactivar en

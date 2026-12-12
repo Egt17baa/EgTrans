@@ -197,7 +197,11 @@ impl Network {
         let mut ride_p: Vec<Vec<Option<RawLeg>>> = vec![vec![None; n]; rounds];
         let mut walk_t = vec![vec![INF; n]; rounds];
         let mut walk_p: Vec<Vec<Option<RawLeg>>> = vec![vec![None; n]; rounds];
+        // Mejor llegada en tren a cada parada (para podar llegadas en tren) y hora más
+        // temprana a la que se puede subir en ella (para podar llegadas a pie): una llegada
+        // a pie algo más tardía puede dejar subir antes que un tren que exige tiempo de cambio.
         let mut best = vec![INF; n];
+        let mut best_ready = vec![INF; n];
         let mut target_best = INF;
         let mut marked = vec![false; n];
         let mut marked_list: Vec<usize> = Vec::new();
@@ -207,6 +211,7 @@ impl Network {
             arr[0][o] = t0;
             ready[0][o] = t0;
             best[o] = t0;
+            best_ready[o] = t0;
             if !marked[o] {
                 marked[o] = true;
                 marked_list.push(o);
@@ -215,7 +220,7 @@ impl Network {
         for &o in origins {
             for fp in &self.foot[o] {
                 let t = t0 + i64::from(fp.seconds);
-                if is_target[fp.to] || t >= best[fp.to] {
+                if is_target[fp.to] || t >= best_ready[fp.to] {
                     continue;
                 }
                 walk_t[0][fp.to] = t;
@@ -227,7 +232,7 @@ impl Network {
                 });
                 arr[0][fp.to] = t;
                 ready[0][fp.to] = ready[0][fp.to].min(t);
-                best[fp.to] = t;
+                best_ready[fp.to] = t;
                 if !marked[fp.to] {
                     marked[fp.to] = true;
                     marked_list.push(fp.to);
@@ -268,6 +273,7 @@ impl Network {
                             arr[k][s] = a;
                             ready[k][s] = ready[k][s].min(a + self.change[s]);
                             best[s] = a;
+                            best_ready[s] = best_ready[s].min(a + self.change[s]);
                             if is_target[s] {
                                 target_best = a;
                             }
@@ -297,7 +303,7 @@ impl Network {
                 let base = ride_t[k][s];
                 for fp in &self.foot[s] {
                     let t = base + i64::from(fp.seconds);
-                    if t >= best[fp.to].min(target_best) {
+                    if t >= best_ready[fp.to].min(target_best) {
                         continue;
                     }
                     walk_t[k][fp.to] = t;
@@ -309,7 +315,7 @@ impl Network {
                     });
                     arr[k][fp.to] = t;
                     ready[k][fp.to] = ready[k][fp.to].min(t);
-                    best[fp.to] = t;
+                    best_ready[fp.to] = t;
                     if is_target[fp.to] {
                         target_best = t;
                     }
@@ -435,6 +441,25 @@ mod tests {
         let mut legs = got[0].clone();
         net.tighten(&mut legs);
         assert_eq!(net.times(&legs), (0, 400));
+    }
+
+    #[test]
+    fn a_later_walk_can_board_earlier_than_a_train_arrival() {
+        // A S se llega en tren a las 100 (con 300 s para cambiar, sube a las 400) o en
+        // tren a N a las 50 y andando a S a las 170 (sube a las 170). Hay que coger el
+        // tren de S de las 200, no el de las 500.
+        let runs = vec![
+            vec![(0, 0, 0), (1, 100, 100)],
+            vec![(0, 0, 0), (2, 50, 50)],
+            vec![(1, 200, 200), (3, 300, 300)],
+            vec![(1, 500, 500), (3, 600, 600)],
+        ];
+        let mut foot = vec![vec![]; 4];
+        foot[2].push(walk(1, 120));
+        let net = Network::build(&runs, foot, vec![300; 4], false);
+        let got = net.search(&[0], &[3], 0);
+        let best = got.iter().map(|l| net.times(l).1).min();
+        assert_eq!(best, Some(300));
     }
 
     #[test]

@@ -48,13 +48,22 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     suspend fun syncFeed(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = syncLock.withLock { syncFeedLocked(feedId, onProgress) }
 
+    /**
+     * Descarga [feedId] solo si [wanted] lo sigue pidiendo una vez dentro del cerrojo: así
+     * dos trabajos no bajan lo mismo y no se reinstala una red que se acaba de borrar.
+     * Devuelve null si ya no hacía falta.
+     */
+    suspend fun syncFeedIf(feedId: String, wanted: suspend () -> Boolean): ImportStats? =
+        syncLock.withLock { if (wanted()) syncFeedLocked(feedId) { _, _ -> } else null }
+
     private suspend fun syncFeedLocked(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = withContext(io) {
         recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
         val days = settings.daysAhead.first().toUInt()
         try {
             core.syncFeed(
                 feedId,
-                settings.napKey(),
+                // La clave del NAP solo se descifra para la red que la usa.
+                if (usesNapKey(feedId)) settings.napKey() else null,
                 if (usesTmbKeys(feedId)) settings.tmbCredentials() else null,
                 days,
                 object : SyncListener {
@@ -78,6 +87,12 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun search(query: String): List<StopInfo> = withContext(io) { core.searchStops(query, 60u) }
 
     suspend fun nearby(lat: Double, lon: Double): List<StopInfo> = withContext(io) { core.nearbyStops(lat, lon, 800.0, 40u) }
+
+    /** Estaciones del planificador a menos de 1,5 km, de la más cercana a la más lejana. */
+    suspend fun nearbyStations(lat: Double, lon: Double, feeds: Set<String>): List<StopInfo> = withContext(io) {
+        // Se piden muchas paradas porque cerca puede haber decenas de autobús antes de la primera estación.
+        core.nearbyStops(lat, lon, 1500.0, 2000u).filter { it.feedId in feeds }
+    }
 
     suspend fun stop(feedId: String, stopId: String): StopInfo = withContext(io) { core.stop(feedId, stopId) }
 
@@ -141,6 +156,8 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
 /** Mensaje legible para el usuario. */
 /** Si la red usa las claves de TMB del usuario. */
 fun usesTmbKeys(feedId: String): Boolean = feedId == "tmb-metro"
+
+fun usesNapKey(feedId: String): Boolean = feedId == "ouigo"
 
 fun Throwable.userMessage(): String = when (this) {
     is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"

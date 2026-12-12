@@ -584,6 +584,25 @@ fn unknown_stop_is_not_found() {
 }
 
 #[test]
+fn arrive_by_without_trips_talks_about_the_previous_two_hours() {
+    let got = {
+        let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+        planner::plan(
+            &conn,
+            &place("fgv-metrovalencia", "P"),
+            &place("fgv-metrovalencia", "C"),
+            at(7, 0),
+            true,
+            5,
+        )
+    };
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if msg == "No hay trayectos que lleguen en las 2 horas anteriores"),
+        "{got:?}"
+    );
+}
+
+#[test]
 fn no_trips_in_two_hours_is_not_found() {
     let got = {
         let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);

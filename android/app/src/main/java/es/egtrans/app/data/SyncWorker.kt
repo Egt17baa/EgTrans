@@ -12,20 +12,21 @@ import uniffi.egtrans_core.CoreException
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as EgTransApp
-        val manual = inputData.getBoolean(MANUAL, false)
         val explicit = inputData.getStringArray(FEEDS)?.toList()
-        val input = AutoSyncScheduler.input(app.repository, app.settings, manual || AutoSyncScheduler.isUnmetered(applicationContext))
+        suspend fun now() = AutoSyncScheduler.input(app.repository, app.settings, AutoSyncScheduler.isUnmetered(applicationContext))
+        val input = now()
         if (!input.autoSync) return Result.success()
-        val plan = planAutoSync(input)
-        val feeds = explicit?.filter { id -> input.feeds.any { it.id == id && (!it.requiresKey || it.keyAvailable) } } ?: plan.download
-        val initial = explicit == null && plan.markInitialDone
+        val feeds = explicit ?: planAutoSync(input).download
+        val initial = explicit == null && !input.initialDone
 
         var failed = 0
         var failedByNetwork = 0
         feeds.forEachIndexed { i, id ->
             setProgress(workDataOf(DONE to i, TOTAL to feeds.size))
             try {
-                app.repository.syncFeed(id) { _, _ -> }
+                // Se vuelve a mirar dentro del cerrojo: otro trabajo puede haberla bajado ya, el
+                // usuario puede haberla borrado o haberse quedado sin wifi.
+                app.repository.syncFeedIf(id) { stillWanted(now(), id, explicit = explicit != null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -35,13 +36,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
         setProgress(workDataOf(DONE to feeds.size, TOTAL to feeds.size))
-        // La descarga inicial se da por hecha cuando ha ido bien entera.
-        if (initial && failed == 0) app.settings.setAutoInitialDone()
+        // La descarga inicial se da por hecha cuando ya no falta ninguna de sus redes.
+        if (initial && failed == 0 && initialComplete(now())) app.settings.setAutoInitialDone()
         return if (feeds.isNotEmpty() && failed == feeds.size && failedByNetwork == failed) Result.retry() else Result.success()
     }
 
     companion object {
-        const val MANUAL = "manual"
         const val FEEDS = "redes"
         const val DONE = "hechas"
         const val TOTAL = "total"

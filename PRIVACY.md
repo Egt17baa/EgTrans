@@ -23,9 +23,17 @@ que corresponda.
 
 La **descarga automática de horarios** (activada de serie, se puede desactivar
 en Datos → «Actualizar horarios automáticamente») se conecta a los mismos
-servicios que la descarga manual, sin enviar nada más: al abrir la app por
-primera vez y luego una vez al día, solo con wifi. El Metro de Barcelona solo
-se descarga si has puesto tus claves de TMB.
+servicios que la descarga manual, sin enviar nada más:
+
+- La primera vez descarga los trenes y metros. Con wifi, sin preguntar; con
+  datos móviles, solo si pulsas «Ahora» en el aviso que dice cuántos MB son
+  (si eliges «Solo con wifi», espera al wifi).
+- Después, una vez al día y solo con wifi, actualiza los horarios a punto de
+  caducar.
+- El botón «Actualizar ahora» descarga, con la conexión que tengas, solo las
+  redes que el aviso dice que caducan.
+- El Metro de Barcelona solo se descarga si has puesto tus claves de TMB; sin
+  wifi, solo si aceptaste antes descargar con datos móviles.
 
 Al usar la app, tu dispositivo se conecta directamente a estos servicios, que
 reciben tu dirección IP y los datos técnicos de la conexión, como cualquier

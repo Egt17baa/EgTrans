@@ -10,6 +10,8 @@ data class FeedState(
     val windowEnd: LocalDate?,
     val requiresKey: Boolean,
     val keyAvailable: Boolean,
+    /** Tamaño aproximado de la descarga, en MB. */
+    val sizeMb: Int = 0,
 )
 
 data class AutoSyncInput(
@@ -32,6 +34,8 @@ data class AutoSyncPlan(
     val askMobileConfirmation: Boolean,
     /** Guardar que la descarga inicial ya se ha hecho (si todo va bien). */
     val markInitialDone: Boolean,
+    /** Redes de la descarga inicial que faltan (para decir cuánto ocupa al preguntar). */
+    val pendingInitial: List<String> = emptyList(),
 )
 
 /** Redes que se descargan solas la primera vez: trenes y metros (unos 25 MB). */
@@ -56,18 +60,40 @@ fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
     }.map { it.id }
 
     if (!input.initialDone) {
-        val missing = usable.filter { f ->
-            !f.installed && f.id !in input.deletedByUser && (f.id in INITIAL_FEEDS || f.id == TMB_FEED)
-        }.map { it.id }
+        val missing = missingInitial(input)
         if (!input.unmetered && !input.userConfirmedMobile) {
             return if (missing.isEmpty()) none.copy(markInitialDone = true)
-            else none.copy(askMobileConfirmation = true, expiringNotice = endsBy(NOTICE_DAYS))
+            else none.copy(askMobileConfirmation = true, expiringNotice = endsBy(NOTICE_DAYS), pendingInitial = missing)
         }
         val refresh = if (input.unmetered) endsBy(REFRESH_DAYS) else emptyList()
         return none.copy(download = (missing + refresh).distinct(), markInitialDone = true)
     }
     return if (input.unmetered) none.copy(download = endsBy(REFRESH_DAYS)) else none.copy(expiringNotice = endsBy(NOTICE_DAYS))
 }
+
+/** Redes de la descarga inicial que aún no están (sin las borradas a mano ni las que piden una clave que no hay). */
+private fun missingInitial(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
+    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && (f.id in INITIAL_FEEDS || f.id == TMB_FEED)
+}.map { it.id }
+
+/** La descarga inicial está completa cuando no falta ninguna de sus redes. */
+fun initialComplete(input: AutoSyncInput): Boolean = missingInitial(input).isEmpty()
+
+/**
+ * ¿Sigue haciendo falta descargar [id]? Se comprueba justo antes de descargar cada red,
+ * dentro del cerrojo, por si otro trabajo ya la ha bajado o el usuario la ha borrado.
+ * [explicit]: red pedida a propósito (TMB al comprobar las claves, «Actualizar ahora»).
+ */
+fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean): Boolean {
+    if (!input.autoSync || id in input.deletedByUser) return false
+    if (!explicit) return id in planAutoSync(input).download
+    val f = input.feeds.firstOrNull { it.id == id } ?: return false
+    if (f.requiresKey && !f.keyAvailable) return false
+    return !f.installed || f.windowEnd == null || !f.windowEnd.isAfter(input.today.plusDays(REFRESH_DAYS))
+}
+
+/** MB aproximados de unas redes. */
+fun sizeMb(feeds: List<FeedState>, ids: Collection<String>): Int = feeds.filter { it.id in ids }.sumOf { it.sizeMb }
 
 /** Fecha `AAAAMMDD` del núcleo, o null si no es válida. */
 fun windowEndDate(yyyymmdd: Long): LocalDate? = runCatching {
