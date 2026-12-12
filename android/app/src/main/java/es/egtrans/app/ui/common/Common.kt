@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import es.egtrans.app.ui.theme.ColorMath
 import es.egtrans.app.ui.theme.Punctuality
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import java.time.Instant
 import java.time.ZoneId
@@ -75,8 +76,11 @@ fun modeName(mode: TransportMode): String = when (mode) {
 /** Distintivo de línea con su color oficial. */
 @Composable
 fun LineBadge(line: String, color: String?, textColor: String?, modifier: Modifier = Modifier, small: Boolean = false) {
-    val bg = parseColor(color, MaterialTheme.colorScheme.primary)
-    val fg = parseColor(textColor, Color(ColorMath.onColor(bg.toArgb())))
+    val official = parseColor(color, MaterialTheme.colorScheme.primary)
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val bg = Color(ColorMath.readableBadge(official.toArgb(), dark))
+    // Si se ha cambiado el gris, el texto del operador (blanco) ya no se leería.
+    val fg = if (bg == official) parseColor(textColor, Color(ColorMath.onColor(bg.toArgb()))) else Color(ColorMath.onColor(bg.toArgb()))
     Box(
         modifier
             .widthIn(min = if (small) 26.dp else 40.dp)

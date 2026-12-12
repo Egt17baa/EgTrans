@@ -1,5 +1,40 @@
 # Cambios
 
+## v0.7.1 — Sin publicar
+
+### Novedades
+- **Planificador:**
+  - Las sugerencias salen justo debajo del campo que escribes (antes el
+    teclado las tapaba), con la red de cada estación y sus líneas, y solo de
+    la red elegida (Todo, Cercanías o Metro).
+  - El propio campo predice la estación mientras escribes: completa el nombre
+    en gris y dice debajo de qué red es (metro o Cercanías). «Listo» en el
+    teclado la acepta.
+  - «Calcular» funciona escribiendo el nombre, sin tener que tocar una
+    sugerencia; con una errata avisa en vez de elegir otra estación.
+  - Al cambiar entre Todo, Cercanías y Metro, el planificador queda limpio.
+  - Mapa del primer trayecto encima de los resultados.
+  - Si no hay trayecto por una línea que el CRTM publica sin horarios (línea 3
+    de Metro de Madrid), lo explica y enseña sus próximos trenes en tiempo real.
+- **Metros de otras ciudades:** se descargan solos con wifi (Granada, con la
+  clave del NAP), también si ya tenías la app.
+- **Insignias grises más visibles:** la línea 6 de Metro de Madrid (y otras
+  grises u oscuras) se dibuja en un gris claro con el número en negro (con el
+  tema claro, en un gris más oscuro).
+- **Mapas más legibles:** las líneas de color claro (blanco de AVANT, gris,
+  amarillo) se oscurecen sobre el mapa y todas llevan un borde blanco.
+
+### Correcciones
+- Un lugar buscado con un selector (p. ej. un reciente de Metro) sirve también
+  con otro.
+- Solo se culpa a una línea sin horarios cuando el origen o el destino no
+  tienen ningún otro tren, y nunca con una red que no la incluye.
+- Escribir, intercambiar o usar «cerca de mí» mientras se calcula cancela el
+  cálculo anterior en lugar de pisar lo escrito.
+- Los minutos del tiempo real del planificador se actualizan solos.
+- **Líneas:** «Interurbanos de Madrid», «Urbanos de la Comunidad de Madrid» y
+  «EMT Madrid».
+
 ## v0.7.0 — Sin publicar
 
 ### Novedades

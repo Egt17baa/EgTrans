@@ -56,6 +56,39 @@ object ColorMath {
         return floatArrayOf(h % 360f, s, l)
     }
 
+    /**
+     * Color de una insignia de línea que se lea sobre el fondo: los grises (p. ej.
+     * la línea 6 de Metro de Madrid) se aclaran con tema oscuro y se oscurecen con
+     * tema claro; los colores con tono se dejan como los publica el operador.
+     */
+    fun readableBadge(c: Int, dark: Boolean = true): Int {
+        val (h, s, l) = toHsl(c).let { Triple(it[0], it[1], it[2]) }
+        return when {
+            s >= 0.12f -> c
+            dark && l < 0.78f -> hsl(h, s, 0.78f)
+            !dark && l > 0.42f -> hsl(h, s, 0.42f)
+            else -> c
+        }
+    }
+
+    /**
+     * Color de una línea o parada dibujada sobre el mapa claro: los colores claros
+     * (blanco de AVANT, gris de la L6, amarillo) se oscurecen, con el mismo tono,
+     * hasta tener un contraste de 3:1 con el fondo del mapa.
+     */
+    fun onMap(c: Int): Int {
+        val map = 0xFFF2EFE9.toInt()
+        if (contrast(c, map) >= 3.0) return c
+        val (h, s, l0) = toHsl(c).let { Triple(it[0], it[1], it[2]) }
+        var l = l0
+        var out = c
+        while (contrast(out, map) < 3.0 && l > 0f) {
+            l = (l - 0.02f).coerceAtLeast(0f)
+            out = hsl(h, s, l)
+        }
+        return out
+    }
+
     /** Color del texto sobre `bg`. */
     fun onColor(bg: Int): Int {
         val white = 0xFFFFFFFF.toInt()
