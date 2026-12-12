@@ -26,6 +26,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -50,8 +51,12 @@ data class MapPoint(
     val emphasized: Boolean = true,
 )
 
-private fun normalizedColor(c: String?): String =
-    c?.trim()?.removePrefix("#")?.takeIf { it.length == 6 && it.all { ch -> ch.isLetterOrDigit() } }?.let { "#$it" } ?: "#8A1538"
+/** Color de la línea en formato «#RRGGBB», oscurecido si no se vería sobre el mapa claro. */
+private fun normalizedColor(c: String?): String {
+    val rgb = c?.trim()?.removePrefix("#")?.takeIf { it.length == 6 }?.toIntOrNull(16) ?: 0x8A1538
+    val shown = es.egtrans.app.ui.theme.ColorMath.onMap(0xFF000000.toInt() or rgb)
+    return "#%06X".format(shown and 0xFFFFFF)
+}
 
 private fun points(ps: List<MapPoint>): FeatureCollection = FeatureCollection.fromFeatures(
     ps.map { p ->
@@ -78,6 +83,9 @@ fun RailMap(
     pathColor: String? = null,
     fitTo: List<Pair<Double, Double>> = emptyList(),
     onPointClick: (String) -> Unit = {},
+    /** Sin gestos de mover ni de zoom: dentro de una lista que se desplaza. */
+    fixed: Boolean = false,
+    description: String = "Mapa",
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -107,19 +115,31 @@ fun RailMap(
     }
 
     AndroidView(
-        modifier = modifier.semantics { contentDescription = "Mapa" },
+        modifier = modifier.semantics { contentDescription = description },
         factory = {
             mapView.getMapAsync { m ->
                 m.cameraPosition = CameraPosition.Builder().target(LatLng(40.2, -3.7)).zoom(5.0).build()
                 m.uiSettings.isRotateGesturesEnabled = false
+                if (fixed) m.uiSettings.setAllGesturesEnabled(false)
                 m.setStyle(STYLE_URL) { style ->
                     style.addSource(GeoJsonSource(SRC_LINE))
                     style.addSource(GeoJsonSource(SRC_POINTS))
+                    // Borde blanco debajo para que la línea destaque sobre calles y zonas verdes.
+                    style.addLayer(
+                        LineLayer("egt-path-casing", SRC_LINE).withProperties(
+                            PropertyFactory.lineColor("#FFFFFF"),
+                            PropertyFactory.lineWidth(8f),
+                            PropertyFactory.lineOpacity(0.9f),
+                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        ),
+                    )
                     style.addLayer(
                         LineLayer("egt-path", SRC_LINE).withProperties(
                             PropertyFactory.lineColor(Expression.toColor(Expression.get("color"))),
-                            PropertyFactory.lineWidth(4f),
-                            PropertyFactory.lineOpacity(0.8f),
+                            PropertyFactory.lineWidth(5f),
+                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                            PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
                         ),
                     )
                     style.addLayer(

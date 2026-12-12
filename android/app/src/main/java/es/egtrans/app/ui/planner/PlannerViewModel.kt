@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import uniffi.egtrans_core.CoreException
 import uniffi.egtrans_core.Journey
@@ -64,6 +66,10 @@ data class PlannerUiState(
     /** Basta con escribir los nombres: si no se elige una sugerencia, se busca al calcular. */
     val canCalculate: Boolean get() = (origin != null || originText.isNotBlank()) && (destination != null || destText.isNotBlank()) && !loading
 
+    /** Predicción que se ve dentro del campo mientras se escribe en él. */
+    fun predictionFor(field: Field): PlaceHit? =
+        if (editing != field) null else PlannerFormat.prediction(if (field == Field.ORIGIN) originText else destText, hits)
+
     /** Otra red: el planificador se queda limpio (las estaciones elegidas eran de la red anterior). */
     fun withNetwork(n: PlanNetwork): PlannerUiState = PlannerUiState(network = n, hasNetworks = hasNetworks)
 }
@@ -90,18 +96,26 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
         }
     }
 
+    /** Lo que el usuario cambia a mano manda sobre un cálculo que aún no ha terminado. */
+    private fun cancelPlan() {
+        if (planJob?.isActive == true) {
+            planJob?.cancel()
+            _state.update { it.copy(loading = false) }
+        }
+    }
+
     fun onQuery(field: Field, text: String) {
+        cancelPlan()
         _state.update {
             when (field) {
                 Field.ORIGIN -> it.copy(originText = text, origin = null)
                 Field.DESTINATION -> it.copy(destText = text, destination = null)
-            }.copy(editing = field, hits = if (text.isBlank()) emptyList() else it.hits)
+            }.copy(editing = field, hits = if (text.isBlank()) emptyList() else it.hits, searching = text.isNotBlank())
         }
         searchJob?.cancel()
         if (text.isBlank()) return
         searchJob = viewModelScope.launch {
             delay(250) // espera a que el usuario deje de escribir
-            _state.update { it.copy(searching = true) }
             try {
                 val hits = repo.searchPlaces(text, _state.value.network)
                 // El destino se ordena por cercanía al origen elegido, y al revés.
@@ -137,8 +151,11 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
         _state.update { it.copy(editing = null, hits = emptyList(), searching = false) }
     }
 
-    fun swap() = _state.update {
-        it.copy(origin = it.destination, destination = it.origin, originText = it.destText, destText = it.originText, journeys = emptyList(), notices = emptyList(), selected = null)
+    fun swap() {
+        cancelPlan()
+        _state.update {
+            it.copy(origin = it.destination, destination = it.origin, originText = it.destText, destText = it.originText, journeys = emptyList(), notices = emptyList(), selected = null, live = emptyList(), liveStation = null)
+        }
     }
 
     fun setTime(epoch: Long?) = _state.update { it.copy(timeEpoch = epoch) }
@@ -155,6 +172,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
 
     /** La estación del planificador más cercana a una posición, como origen. */
     fun useNearby(field: Field, lat: Double, lon: Double) {
+        cancelPlan()
         viewModelScope.launch {
             try {
                 val stop = repo.nearbyStations(lat, lon, plannerFeeds(_state.value.network)).firstOrNull()
@@ -196,7 +214,6 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
                 val destination = s.destination ?: resolveTyped(Field.DESTINATION, s.destText, s.network) ?: return@launch
                 val js = repo.planJourneys(origin.place, destination.place, s.timeEpoch ?: nowEpoch(), s.arriveBy, s.network)
                 _state.update { it.copy(loading = false, journeys = js, notices = js.firstOrNull()?.notices.orEmpty()) }
-                if (js.firstOrNull()?.notices.orEmpty().isNotEmpty()) loadLive(origin)
                 runCatching {
                     settings.addRecentTrip(
                         RecentTrip(
@@ -207,11 +224,12 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
                         ),
                     )
                 }
+                if (js.firstOrNull()?.notices.orEmpty().isNotEmpty()) loadLive(origin)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = plannerMessage(e)) }
-                loadLive(resolved)
+                if (e !is CoreException.Network) loadLive(resolved)
             }
         }
     }
@@ -220,10 +238,19 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
     private suspend fun loadLive(origin: PlaceChoice?) {
         val stops = origin?.let { PlannerFormat.realtimeStops(it.place) }.orEmpty()
         if (stops.isEmpty() || !runCatching { settings.crtmRealtime.first() }.getOrDefault(false)) return
-        val arrivals = stops.flatMap { (feed, stop) -> runCatching { repo.liveArrivals(feed, stop, false) }.getOrDefault(emptyList()) }
+        val arrivals = stops.flatMap { (feed, stop) ->
+            try {
+                repo.liveArrivals(feed, stop, false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
             .distinctBy { Triple(it.line, it.destination, it.time) }
             .sortedBy { it.time }
             .take(8)
+        currentCoroutineContext().ensureActive() // un cálculo cancelado no pinta nada
         if (arrivals.isNotEmpty()) _state.update { it.copy(live = arrivals, liveStation = origin?.name) }
     }
 

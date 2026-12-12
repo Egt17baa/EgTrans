@@ -29,4 +29,24 @@ class ColorMathTest {
         assertEquals(0xFFED1C24.toInt(), ColorMath.readableBadge(0xFFED1C24.toInt()))
         assertEquals(0xFFFFD000.toInt(), ColorMath.readableBadge(0xFFFFD000.toInt()))
     }
+
+    @Test fun lasLineasClarasSeOscurecenParaVerseSobreElMapa() {
+        val mapa = 0xFFF2EFE9.toInt()
+        // Blanco o gris claro (AVANT, la L6) se oscurecen hasta leerse sobre el mapa.
+        for (c in listOf(0xFFFFFFFF.toInt(), 0xFFDDDDDD.toInt(), 0xFF98989B.toInt(), 0xFFFFD000.toInt())) {
+            org.junit.Assert.assertTrue(ColorMath.contrast(ColorMath.onMap(c), mapa) >= 3.0)
+        }
+        // El amarillo sigue siendo amarillo (mismo tono).
+        val amarillo = ColorMath.onMap(0xFFFFD000.toInt())
+        org.junit.Assert.assertEquals(ColorMath.toHsl(0xFFFFD000.toInt())[0], ColorMath.toHsl(amarillo)[0], 2f)
+        // Los colores que ya se ven no se tocan.
+        assertEquals(0xFFED1C24.toInt(), ColorMath.onMap(0xFFED1C24.toInt()))
+    }
+
+    @Test fun conTemaClaroElGrisSeOscureceEnLugarDeAclararse() {
+        val fondoClaro = 0xFFF4F4F8.toInt()
+        val l6 = ColorMath.readableBadge(0xFF98989B.toInt(), dark = false)
+        org.junit.Assert.assertTrue(ColorMath.contrast(l6, fondoClaro) >= 4.5)
+        assertEquals(0xFFED1C24.toInt(), ColorMath.readableBadge(0xFFED1C24.toInt(), dark = false))
+    }
 }

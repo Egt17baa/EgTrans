@@ -1,5 +1,16 @@
 package es.egtrans.app.ui.planner
 
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.layout.height
 import es.egtrans.app.ui.common.stopOfPoint
 import es.egtrans.app.ui.common.journeyMap
@@ -57,6 +68,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -177,9 +189,9 @@ private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PlaceField("Origen", s.originText) { vm.onQuery(Field.ORIGIN, it) }
+                    PlaceField("Origen", s.originText, s.predictionFor(Field.ORIGIN), s.origin, { vm.choose(Field.ORIGIN, it) }) { vm.onQuery(Field.ORIGIN, it) }
                     if (s.editing == Field.ORIGIN) Suggestions(s, s.originText) { vm.choose(Field.ORIGIN, it) }
-                    PlaceField("Destino", s.destText) { vm.onQuery(Field.DESTINATION, it) }
+                    PlaceField("Destino", s.destText, s.predictionFor(Field.DESTINATION), s.destination, { vm.choose(Field.DESTINATION, it) }) { vm.onQuery(Field.DESTINATION, it) }
                     if (s.editing == Field.DESTINATION) Suggestions(s, s.destText) { vm.choose(Field.DESTINATION, it) }
                 }
                 IconButton(onClick = vm::swap) { Icon(Icons.Filled.SwapVert, "Intercambiar origen y destino") }
@@ -249,16 +261,49 @@ private fun timeLabel(epoch: Long?): String {
     return "$day, ${hhmm(epoch)}"
 }
 
+/**
+ * Campo de estación: mientras se escribe, completa el nombre en gris y dice de qué red es
+ * («Metro de Madrid · Cercanías»); «Listo» en el teclado acepta la predicción.
+ */
 @Composable
-private fun PlaceField(label: String, value: String, onChange: (String) -> Unit) {
+private fun PlaceField(
+    label: String,
+    value: String,
+    prediction: PlaceHit?,
+    chosen: PlaceChoice?,
+    onAccept: (PlaceHit) -> Unit,
+    onChange: (String) -> Unit,
+) {
+    val rest = prediction?.let { PlannerFormat.completion(value, it.name) }
+    val ghost = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val networks = prediction?.let { PlannerFormat.networksText(it.place) } ?: chosen?.let { PlannerFormat.networksText(it.place) }
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
         singleLine = true,
+        visualTransformation = if (rest == null) VisualTransformation.None else GhostCompletion(rest, ghost),
+        supportingText = networks?.let { n -> { Text(if (prediction != null && rest != null) "$n · pulsa Listo para elegir" else n) } },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { prediction?.let(onAccept) }),
         trailingIcon = { if (value.isNotEmpty()) IconButton(onClick = { onChange("") }) { Icon(Icons.Filled.Clear, "Borrar $label") } },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { if (rest != null) stateDescription = "Sugerencia: ${prediction.name}" },
     )
+}
+
+/** Añade en gris lo que falta del nombre, sin moverse el cursor del texto escrito. */
+private class GhostCompletion(private val rest: String, private val color: Color) : VisualTransformation {
+    override fun filter(text: AnnotatedString): TransformedText {
+        val out = buildAnnotatedString {
+            append(text)
+            withStyle(SpanStyle(color = color)) { append(rest) }
+        }
+        val mapping = object : OffsetMapping {
+            override fun originalToTransformed(offset: Int) = offset
+            override fun transformedToOriginal(offset: Int) = offset.coerceAtMost(text.length)
+        }
+        return TransformedText(out, mapping)
+    }
 }
 
 @Composable
@@ -273,6 +318,8 @@ private fun ResultMap(j: Journey, onOpenStop: (String, String) -> Unit) {
             pathColor = map.color,
             fitTo = map.path,
             onPointClick = { id -> stopOfPoint(id)?.let { (feed, stop) -> onOpenStop(feed, stop) } },
+            fixed = true,
+            description = "Mapa del trayecto más rápido",
         )
     }
 }
@@ -316,7 +363,14 @@ private fun PlaceRow(h: PlaceHit, onClick: () -> Unit) {
 @Composable
 private fun LiveCard(s: PlannerUiState) {
     val uriHandler = LocalUriHandler.current
-    val now = nowEpoch()
+    // Los minutos que faltan se recalculan cada 30 s.
+    var now by remember { mutableLongStateOf(nowEpoch()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(30_000)
+            now = nowEpoch()
+        }
+    }
     GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Tiempo real en ${s.liveStation.orEmpty()}", style = MaterialTheme.typography.titleSmall)

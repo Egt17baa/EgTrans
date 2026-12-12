@@ -72,6 +72,14 @@ class PlannerFormatTest {
         assertEquals(null, PlannerFormat.bestHit("x", emptyList()))
     }
 
+    @Test fun unaErrataNoEligeOtraEstacionSinAvisar() {
+        val hits = listOf(hit("Atocha", "crtm-metro"), hit("Atocha Renfe", "renfe-cercanias"))
+        assertEquals(null, PlannerFormat.bestHit("Atocha xyz", hits))
+        // Con una única sugerencia, se usa aunque no empiece igual.
+        assertEquals("Atocha", PlannerFormat.bestHit("atoch", listOf(hit("Atocha", "crtm-metro")))?.name)
+        assertEquals("Atocha", PlannerFormat.bestHit("Ato", hits)?.name)
+    }
+
     @Test fun cambiarDeRedDejaElPlanificadorLimpio() {
         val sucio = PlannerUiState(
             originText = "Oporto", destText = "Sol", journeys = emptyList(), error = "x",
@@ -95,5 +103,21 @@ class PlannerFormatTest {
             ),
         )
         assertEquals(listOf("crtm-metro" to "par_4_273", "crtm-metro-ligero" to "x"), PlannerFormat.realtimeStops(p))
+    }
+
+    @Test fun elCampoCompletaElNombreQueSeEstaEscribiendo() {
+        assertEquals("isterios", PlannerFormat.completion("nuevos min", "Nuevos Ministerios"))
+        assertEquals("ífico", PlannerFormat.completion("Pac", "Pacífico"))
+        assertEquals("ico", PlannerFormat.completion("Pacif", "Pacífico"))
+        assertEquals(null, PlannerFormat.completion("Sol", "Puerta del Sol"))
+        assertEquals(null, PlannerFormat.completion("Sol", "Sol"))
+        assertEquals(null, PlannerFormat.completion("", "Sol"))
+    }
+
+    @Test fun laPrediccionEsLaPrimeraQueEmpiezaIgual() {
+        val hits = listOf(hit("Puerta del Sol", "crtm-metro"), hit("Sol", "crtm-metro", "renfe-cercanias"), hit("Sol de Mayo", "crtm-metro"))
+        assertEquals("Sol", PlannerFormat.prediction("so", hits)?.name)
+        assertEquals(null, PlannerFormat.prediction("x", hits))
+        assertEquals("Metro de Madrid · Cercanías", PlannerFormat.networksText(hits[1].place))
     }
 }
