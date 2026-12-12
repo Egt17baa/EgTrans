@@ -1,5 +1,7 @@
 package es.egtrans.app
 
+import es.egtrans.app.ui.common.showTabLabels
+import androidx.compose.ui.platform.LocalDensity
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -28,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -123,7 +126,9 @@ private fun AppRoot(app: EgTransApp) {
         bottomBar = {
             if (tabs.any { it.route == current }) {
                 // Barra de pestañas flotante de cristal.
-                GlassBox(Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                // Poco margen lateral: con cinco pestañas, «En directo» y «Planificador» caben en una línea.
+                GlassBox(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp)) {
+                val labels = showTabLabels(LocalDensity.current.fontScale)
                 NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
                     tabs.forEach { t ->
                         NavigationBarItem(
@@ -135,8 +140,17 @@ private fun AppRoot(app: EgTransApp) {
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(t.icon, contentDescription = null) },
-                            label = { Text(t.label) },
+                            icon = { Icon(t.icon, contentDescription = if (labels) null else t.label) },
+                            alwaysShowLabel = labels,
+                            label = if (!labels) null else { {
+                                Text(
+                                    t.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Visible,
+                                )
+                            } },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onSurface,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,

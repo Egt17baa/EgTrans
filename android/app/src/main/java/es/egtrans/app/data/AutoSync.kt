@@ -41,8 +41,6 @@ data class AutoSyncPlan(
 /** Redes que se descargan solas la primera vez: trenes y metros (unos 25 MB). */
 val INITIAL_FEEDS = setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia")
 
-/** Metro de Barcelona: también la primera vez, pero solo con las claves de TMB del usuario. */
-const val TMB_FEED = "tmb-metro"
 
 /** Se actualizan las redes cuyos horarios acaban en 2 días o menos. */
 private const val REFRESH_DAYS = 2L
@@ -73,7 +71,7 @@ fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
 
 /** Redes de la descarga inicial que aún no están (sin las borradas a mano ni las que piden una clave que no hay). */
 private fun missingInitial(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
-    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && (f.id in INITIAL_FEEDS || f.id == TMB_FEED)
+    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && f.id in INITIAL_FEEDS
 }.map { it.id }
 
 /** La descarga inicial está completa cuando no falta ninguna de sus redes. */
@@ -82,7 +80,7 @@ fun initialComplete(input: AutoSyncInput): Boolean = missingInitial(input).isEmp
 /**
  * ¿Sigue haciendo falta descargar [id]? Se comprueba justo antes de descargar cada red,
  * dentro del cerrojo, por si otro trabajo ya la ha bajado o el usuario la ha borrado.
- * [explicit]: red pedida a propósito (TMB al comprobar las claves, «Actualizar ahora»).
+ * [explicit]: red pedida a propósito («Actualizar ahora»).
  */
 fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean): Boolean {
     if (!input.autoSync || id in input.deletedByUser) return false
@@ -99,3 +97,10 @@ fun sizeMb(feeds: List<FeedState>, ids: Collection<String>): Int = feeds.filter 
 fun windowEndDate(yyyymmdd: Long): LocalDate? = runCatching {
     LocalDate.of((yyyymmdd / 10_000).toInt(), (yyyymmdd / 100 % 100).toInt(), (yyyymmdd % 100).toInt())
 }.getOrNull()
+
+/** Número de reintentos de una descarga automática que falló entera por la red. */
+const val MAX_SYNC_RETRIES = 5
+
+/** Se reintenta solo si fallaron todas las redes, todas por la red, y aún quedan intentos. */
+fun shouldRetry(total: Int, failed: Int, failedByNetwork: Int, attempt: Int): Boolean =
+    total > 0 && failed == total && failedByNetwork == failed && attempt < MAX_SYNC_RETRIES

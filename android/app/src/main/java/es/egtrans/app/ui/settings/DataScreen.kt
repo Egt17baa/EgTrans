@@ -53,7 +53,6 @@ import androidx.core.net.toUri
 import es.egtrans.app.BuildConfig
 import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.data.Repository
-import es.egtrans.app.data.TMB_FEED
 import es.egtrans.app.data.Secret
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.data.userMessage
@@ -152,7 +151,13 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                         .toggleable(value = autoOn, role = Role.Switch, onValueChange = { on ->
                             scope.launch {
                                 settings.setAutoSync(on)
-                                if (on) AutoSyncScheduler.schedulePeriodic(context) else AutoSyncScheduler.cancelAll(context)
+                                if (on) {
+                                    AutoSyncScheduler.schedulePeriodic(context)
+                                    // Al encenderla, se baja ya lo que falte (solo con wifi).
+                                    AutoSyncScheduler.runNow(context, wifiOnly = true)
+                                } else {
+                                    AutoSyncScheduler.cancelAll(context)
+                                }
                             }
                         })
                         .padding(12.dp),
@@ -198,7 +203,6 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 }
             }
             EmtCard(repo, settings)
-            TmbCard(repo, settings)
             NapCard(settings)
             AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }, onOpenLicenses = onOpenLicenses)
         }
@@ -247,7 +251,6 @@ private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Un
                             "≈${f.approxSizeMb} MB",
                             if (f.realtime != uniffi.egtrans_core.RealtimeKind.NONE) "tiempo real" else null,
                             if (f.requiresNapKey) "requiere clave NAP" else null,
-                            if (f.requiresTmbKey) "requiere claves de TMB" else null,
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,
                     )
@@ -345,80 +348,6 @@ private fun EmtCard(repo: Repository, settings: SettingsStore) {
 }
 
 @Composable
-private fun TmbCard(repo: Repository, settings: SettingsStore) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-    val savedAppId by settings.tmbAppId.collectAsState(initial = "")
-    val has by settings.hasTmbCredentials.collectAsState(initial = false)
-    val unreadable by settings.unreadableSecrets.collectAsState(initial = emptySet())
-    var appId by remember(savedAppId) { mutableStateOf(savedAppId) }
-    var appKey by remember { mutableStateOf("") }
-    var status by remember { mutableStateOf<String?>(null) }
-    var checking by remember { mutableStateOf(false) }
-    GlassCard {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Metro de Barcelona (TMB)", style = MaterialTheme.typography.titleSmall)
-            Text(
-                "TMB solo da sus horarios y su tiempo real a usuarios registrados. Crea una aplicación gratuita en " +
-                    "developer.tmb.cat y copia aquí su app_id y su app_key. La app_key se cifra con el Keystore de " +
-                    "Android y las dos solo se envían a TMB.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            OutlinedTextField(appId, { appId = it }, label = { Text("app_id") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = false))
-            OutlinedTextField(appKey, { appKey = it }, label = { Text(if (has) "app_key (guardada)" else "app_key") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = SECRET_KEYBOARD)
-            if (Secret.TMB_APP_KEY in unreadable) Text(REENTER, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = {
-                    checking = true
-                    scope.launch {
-                        try {
-                            status = runCatching {
-                                settings.saveTmb(appId, appKey)
-                                appKey = ""
-                                repo.checkTmb()
-                                // Con las claves comprobadas, el Metro de Barcelona se descarga solo
-                                // (devuelve su tamaño en MB, o null si no hay que descargarlo).
-                                val tmb = repo.feeds().firstOrNull { it.id == TMB_FEED }
-                                val queue = settings.autoSync.first() && tmb != null && !tmb.installed &&
-                                    TMB_FEED !in settings.deletedByUser.first()
-                                if (queue) tmb.approxSizeMb.toInt() else null
-                            }.fold(
-                                { mb ->
-                                    // Sin wifi, solo si el usuario ya aceptó descargar horarios con datos móviles.
-                                    val wifiOnly = !AutoSyncScheduler.isUnmetered(context) && !settings.mobileDownloadOk.first()
-                                    if (mb != null) AutoSyncScheduler.download(context, listOf(TMB_FEED), wifiOnly)
-                                    when {
-                                        mb == null -> "Claves de TMB verificadas. Ya puedes descargar el Metro de Barcelona."
-                                        wifiOnly -> "Claves de TMB verificadas. El Metro de Barcelona (≈$mb MB) se descargará cuando tengas wifi; también puedes descargarlo ahora en la lista de redes."
-                                        else -> "Claves de TMB verificadas. Se está descargando el Metro de Barcelona."
-                                    }
-                                },
-                                { it.userMessage() },
-                            )
-                        } finally {
-                            checking = false
-                        }
-                    }
-                }, enabled = !checking && appId.isNotBlank() && (appKey.isNotBlank() || has)) {
-                    Text(if (checking) "Comprobando…" else "Guardar y comprobar")
-                }
-                if (has) OutlinedButton(onClick = {
-                    scope.launch {
-                        status = runCatching { settings.saveTmb("", ""); appId = "" }.fold({ "Claves borradas." }, { it.userMessage() })
-                    }
-                }) { Text("Borrar") }
-            }
-            status?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            }
-        }
-    }
-}
-
-@Composable
 private fun NapCard(settings: SettingsStore) {
     val scope = rememberCoroutineScope()
     val has by settings.hasNapKey.collectAsState(initial = false)
@@ -427,9 +356,9 @@ private fun NapCard(settings: SettingsStore) {
     var status by remember { mutableStateOf<String?>(null) }
     GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Punto de Acceso Nacional (OUIGO y otros)", style = MaterialTheme.typography.titleSmall)
+            Text("Punto de Acceso Nacional (OUIGO, Metro de Granada…)", style = MaterialTheme.typography.titleSmall)
             Text(
-                "Algunos operadores (OUIGO, iryo…) solo publican sus horarios en nap.transportes.gob.es, que pide una clave " +
+                "Algunos operadores (OUIGO, Metro de Granada…) solo publican sus horarios en nap.transportes.gob.es, que pide una clave " +
                     "gratuita. No publican posición en tiempo real.",
                 style = MaterialTheme.typography.bodySmall,
             )

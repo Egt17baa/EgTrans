@@ -3,9 +3,17 @@ AVISOS DE LICENCIAS DE TERCEROS — EgTrans
 
 Dependencias Android
 ------------------------------------------------------------
-AndroidX (core, activity, lifecycle, navigation, datastore, work, room, sqlite)
+AndroidX (todas las bibliotecas androidx.*: core, activity, lifecycle, navigation, datastore, work, room, sqlite, startup, tracing, concurrent-futures…)
   Licencia: Apache-2.0
   https://developer.android.com/jetpack/androidx
+
+Guava ListenableFuture (com.google.guava:listenablefuture)
+  Licencia: Apache-2.0
+  https://github.com/google/guava
+
+JSpecify (anotaciones de nulabilidad)
+  Licencia: Apache-2.0
+  https://jspecify.dev
 
 Jetpack Compose y Material 3
   Licencia: Apache-2.0

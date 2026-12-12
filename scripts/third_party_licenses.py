@@ -15,7 +15,9 @@ OUT = ROOT / "android/app/src/main/assets/licenses/third_party.txt"
 LICENSE_NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-BSD", "UNLICENSE")
 
 ANDROID = [
-    ("AndroidX (core, activity, lifecycle, navigation, datastore, work, room, sqlite)", "Apache-2.0", "https://developer.android.com/jetpack/androidx"),
+    ("AndroidX (todas las bibliotecas androidx.*: core, activity, lifecycle, navigation, datastore, work, room, sqlite, startup, tracing, concurrent-futures…)", "Apache-2.0", "https://developer.android.com/jetpack/androidx"),
+    ("Guava ListenableFuture (com.google.guava:listenablefuture)", "Apache-2.0", "https://github.com/google/guava"),
+    ("JSpecify (anotaciones de nulabilidad)", "Apache-2.0", "https://jspecify.dev"),
     ("Jetpack Compose y Material 3", "Apache-2.0", "https://developer.android.com/jetpack/compose"),
     ("Kotlin y kotlinx.coroutines", "Apache-2.0", "https://kotlinlang.org"),
     ("MapLibre Native para Android", "BSD-2-Clause", "https://github.com/maplibre/maplibre-native"),

@@ -1,5 +1,9 @@
 package es.egtrans.app.ui.planner
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectableGroup
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -69,6 +73,7 @@ import es.egtrans.app.ui.common.hasLocationPermission
 import es.egtrans.app.ui.common.hhmm
 import es.egtrans.app.ui.common.nowEpoch
 import es.egtrans.app.ui.theme.GlassCard
+import uniffi.egtrans_core.PlanNetwork
 import es.egtrans.app.ui.theme.glassRow
 import java.time.Instant
 import java.time.ZoneOffset
@@ -154,6 +159,21 @@ private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
 
     GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlanNetwork.entries.forEach { n ->
+                    FilterChip(
+                        selected = s.network == n,
+                        onClick = { vm.setNetwork(n) },
+                        modifier = Modifier.semantics { role = Role.RadioButton },
+                        label = { Text(PlannerFormat.networkLabel(n)) },
+                    )
+                }
+            }
+            Text(
+                PlannerFormat.networkHint(s.network),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlaceField("Origen", s.originText) { vm.onQuery(Field.ORIGIN, it) }

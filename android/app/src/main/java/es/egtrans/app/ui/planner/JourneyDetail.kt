@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -40,7 +41,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import es.egtrans.app.ui.common.LineBadge
+import es.egtrans.app.ui.common.RailMap
 import es.egtrans.app.ui.common.hhmm
+import es.egtrans.app.ui.common.journeyMap
+import es.egtrans.app.ui.common.stopOfPoint
 import es.egtrans.app.ui.common.parseColor
 import es.egtrans.app.ui.theme.GlassCard
 import uniffi.egtrans_core.Journey
@@ -55,7 +59,20 @@ fun JourneyDetail(j: Journey, onBack: () -> Unit, onOpenStop: (String, String) -
             title = { Text("${hhmm(j.departure)} → ${hhmm(j.arrival)}") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Volver a los resultados") } },
         )
+        val map = remember(j) { journeyMap(j) }
         LazyColumn(Modifier.fillMaxSize()) {
+            if (map.path.size >= 2) item {
+                GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    RailMap(
+                        points = map.points,
+                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                        path = map.path,
+                        pathColor = map.color,
+                        fitTo = map.path,
+                        onPointClick = { id -> stopOfPoint(id)?.let { (feed, stop) -> onOpenStop(feed, stop) } },
+                    )
+                }
+            }
             item {
                 Text(
                     listOfNotNull(

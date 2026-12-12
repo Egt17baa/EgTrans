@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn trains_of_different_lines_at_the_same_time_are_kept() {
-        // Metrovalencia y TMB no traen route_id: la línea es lo que distingue.
+        // Metrovalencia no trae route_id: la línea es lo que distingue.
         let a = |line: &str| CrtmArrival {
             route_id: String::new(),
             line: line.into(),

@@ -19,6 +19,7 @@ import uniffi.egtrans_core.ImportStats
 import uniffi.egtrans_core.Journey
 import uniffi.egtrans_core.PlaceHit
 import uniffi.egtrans_core.PlaceRef
+import uniffi.egtrans_core.PlanNetwork
 import uniffi.egtrans_core.LineDetails
 import uniffi.egtrans_core.LineInfo
 import uniffi.egtrans_core.LineStopMatch
@@ -64,7 +65,6 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
                 feedId,
                 // La clave del NAP solo se descifra para la red que la usa.
                 if (usesNapKey(feedId)) settings.napKey() else null,
-                if (usesTmbKeys(feedId)) settings.tmbCredentials() else null,
                 days,
                 object : SyncListener {
                     override fun onProgress(stage: String, done: ULong, total: ULong) {
@@ -108,8 +108,8 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     suspend fun searchPlaces(query: String): List<PlaceHit> = withContext(io) { core.searchPlaces(query, 20u) }
 
-    suspend fun planJourneys(origin: PlaceRef, destination: PlaceRef, timeEpoch: Long, arriveBy: Boolean): List<Journey> =
-        withContext(io) { core.planJourneys(origin, destination, timeEpoch, arriveBy, 5u) }
+    suspend fun planJourneys(origin: PlaceRef, destination: PlaceRef, timeEpoch: Long, arriveBy: Boolean, network: PlanNetwork): List<Journey> =
+        withContext(io) { core.planJourneys(origin, destination, timeEpoch, arriveBy, 5u, network) }
 
     suspend fun trip(feedId: String, tripId: String, serviceDate: Long?): TripDetails =
         withContext(io) { core.tripDetails(feedId, tripId, serviceDate) }
@@ -122,15 +122,9 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
     suspend fun emtArrivals(stopCode: String): List<BusArrival> =
         withContext(io) { core.emtArrivals(settings.emtCredentials(), stopCode) }
 
-    /** Tiempo real de una parada según su red: CRTM, Metrovalencia o TMB (con las claves del usuario). */
+    /** Tiempo real de una parada según su red: CRTM o Metrovalencia. */
     suspend fun liveArrivals(feedId: String, stopId: String, force: Boolean): List<CrtmArrival> =
-        withContext(io) { core.liveArrivals(feedId, stopId, force, if (usesTmbKeys(feedId)) settings.tmbCredentials() else null) }
-
-    /** Comprueba las claves de TMB guardadas. */
-    suspend fun checkTmb() = withContext(io) {
-        val c = settings.tmbCredentials() ?: throw IllegalStateException("Faltan el app_id o la app_key de TMB.")
-        core.tmbCheckCredentials(c)
-    }
+        withContext(io) { core.liveArrivals(feedId, stopId, force) }
 
     suspend fun realtimeKind(feedId: String): RealtimeKind = withContext(io) { core.realtimeKind(feedId) }
 
@@ -154,10 +148,10 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
 }.getOrDefault(emptyList())
 
 /** Mensaje legible para el usuario. */
-/** Si la red usa las claves de TMB del usuario. */
-fun usesTmbKeys(feedId: String): Boolean = feedId == "tmb-metro"
+/** Redes que se descargan del NAP con la clave del usuario. */
+val NAP_FEEDS = setOf("ouigo", "metro-granada")
 
-fun usesNapKey(feedId: String): Boolean = feedId == "ouigo"
+fun usesNapKey(feedId: String): Boolean = feedId in NAP_FEEDS
 
 fun Throwable.userMessage(): String = when (this) {
     is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"

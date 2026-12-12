@@ -1,5 +1,35 @@
 # Cambios
 
+## v0.7.0 — Sin publicar
+
+### Novedades
+- **Metros de otras ciudades:** Metro Bilbao, Metro de Málaga, Metro de
+  Sevilla, FGC (metro L6, L7, L8 y L12 y trenes S y R de Barcelona) y Metro de
+  Granada (este, con la clave gratuita del NAP). Se descargan en Datos y salen
+  en Líneas, Paradas y el planificador.
+- **Planificador:** arriba eliges «Todo», «Cercanías» (cualquier núcleo) o
+  «Metro» (cualquier metro de cualquier ciudad). Si el origen o el destino no
+  tienen estación de esa red, lo dice.
+- **Mapas:** el detalle de un trayecto del planificador muestra el recorrido
+  en el mapa, y la pantalla de una parada, su situación.
+- **Barra de pestañas:** «En directo» y «Planificador» ya no se cortan.
+
+### Retirado
+- **Metro de Barcelona (TMB):** se quita de la app. Al actualizar se borran
+  sus horarios y las claves de TMB guardadas en el móvil.
+
+### Correcciones
+- Atribuciones: «Powered by MITRAMS» enlaza a la web del Ministerio y la de
+  FGC enlaza la licencia CC BY 4.0, como piden sus condiciones.
+- Al encender la descarga automática se bajan ya, con wifi, las redes que falten.
+- La descarga automática se reintenta como mucho 5 veces si falla por la red.
+- Planificador: se exigen horarios del día en el origen y en el destino; de
+  madrugada (antes de las 4:00) valen los del día anterior; se ignoran
+  frecuencias absurdas (menos de 30 s o más de un día); los andenes sin
+  coordenadas de una misma estación siempre se enlazan; los mensajes ya no
+  muestran códigos internos de estación; una hora fuera de rango da un error
+  claro.
+
 ## v0.6.0 — Sin publicar
 
 ### Novedades

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -43,6 +44,9 @@ import es.egtrans.app.data.Repository
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.EmptyState
+import es.egtrans.app.ui.common.RailMap
+import es.egtrans.app.ui.common.stopOfPoint
+import es.egtrans.app.ui.common.stopsMap
 import es.egtrans.app.ui.common.currentLocation
 import es.egtrans.app.ui.common.hasLocationPermission
 import es.egtrans.app.ui.common.LineBadge
@@ -148,6 +152,7 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
             return@Column
         }
 
+        val points = remember(results) { stopsMap(results) }
         LazyColumn(Modifier.fillMaxSize()) {
             if (showFavorites(query, results.size, favorites.size)) {
                 item { SectionTitle("Favoritas") }
@@ -160,6 +165,14 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
                 }
             }
             if (results.isNotEmpty()) item { SectionTitle(title ?: "") }
+            if (points.isNotEmpty()) item(key = "mapa") {
+                RailMap(
+                    points = points,
+                    modifier = Modifier.fillMaxWidth().height(200.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                    fitTo = points.map { it.lat to it.lon },
+                    onPointClick = { id -> stopOfPoint(id)?.let { (feed, stop) -> onOpenStop(feed, stop) } },
+                )
+            }
             items(results, key = { "${it.feedId}:${it.stopId}" }) { s -> StopRow(s) { onOpenStop(s.feedId, s.stopId) } }
             if (results.isEmpty() && query.length >= 3 && !loading) {
                 item { EmptyState("Sin resultados", "Comprueba que has descargado los datos de esa red en «Datos».") }

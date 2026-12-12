@@ -38,7 +38,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         setProgress(workDataOf(DONE to feeds.size, TOTAL to feeds.size))
         // La descarga inicial se da por hecha cuando ya no falta ninguna de sus redes.
         if (initial && failed == 0 && initialComplete(now())) app.settings.setAutoInitialDone()
-        return if (feeds.isNotEmpty() && failed == feeds.size && failedByNetwork == failed) Result.retry() else Result.success()
+        return if (shouldRetry(feeds.size, failed, failedByNetwork, runAttemptCount)) Result.retry() else Result.success()
     }
 
     companion object {

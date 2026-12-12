@@ -6,7 +6,7 @@ descarga los datos directamente de la fuente oficial y los procesa en local
 las licencias, la app muestra **datos explotados** (procesados), no datos en
 bruto.
 
-Condiciones revisadas el 10/12/2026. Vuelve a revisarlas antes de cada
+Condiciones revisadas el 12/12/2026. Vuelve a revisarlas antes de cada
 publicación: los portales pueden cambiarlas.
 
 | Fuente | Qué datos | Condiciones | Atribución que muestra la app |
@@ -17,7 +17,11 @@ publicación: los portales pueden cambiarlas.
 | **NAP (MITRAMS)** — [Licencia de datos](https://nap.transportes.gob.es/licencia-datos) | GTFS de OUIGO (opcional, con clave del usuario) | Igual que el CRTM («Powered by MITRAMS», datos en bruto o explotados). Si el conjunto tiene una licencia propia del operador, **se aplica la más restrictiva**. | «Powered by MITRAMS (www.transportes.gob.es) · datos explotados» |
 | **FGV (Metrovalencia)** — [GTFS público](https://www.metrovalencia.es/google_transit_feed/google_transit.zip) | Horarios GTFS de metro y tranvía de Valencia | FGV lo publica en su web, sin clave y sin una licencia escrita junto al fichero. El mismo conjunto figura en el NAP del Ministerio, cuya [licencia de datos](https://nap.transportes.gob.es/licencia-datos) permite la reutilización citando la fuente. **Pendiente de confirmar con FGV.** | «Origen de los datos: Ferrocarrils de la Generalitat Valenciana (FGV)» |
 | **Ajuntament de València** — [datos abiertos, «FGV estacions / estaciones»](https://opendata.vlci.valencia.es/dataset/fgv-estacions-estaciones) | Próximas salidas de cada estación de Metrovalencia (página `geoportal.valencia.es/…/salidas-metro.html`) | **CC BY 4.0**: reutilización comercial y no comercial citando la fuente. | «Próximas salidas: Ajuntament de València (CC BY 4.0)» |
-| **TMB** — [herramientas para desarrolladores](https://tmb.cat/es/tmb-app-y-otras-apps/herramientas-para-desarrolladores) (portal developer.tmb.cat) | GTFS de metro (se importa solo el metro) y próximos trenes (iTransit) | Exigen registro: cada usuario usa **su propio app_id y app_key**. Las condiciones del portal solo se ven con sesión iniciada y no se han podido revisar; el aviso legal general de tmb.cat restringe la reutilización de sus contenidos. **Pendiente de confirmar con TMB antes de publicar en tiendas.** | «Origen de los datos: Transports Metropolitans de Barcelona (TMB)» |
+| **Metro Bilbao** — [datos abiertos](https://www.metrobilbao.eus/es/open-data/dataset) ([guía de la API](https://www.metrobilbao.eus/es/open-data/dataset/api-guide)) | Horarios GTFS (`cms.metrobilbao.eus/es/get/open_data/horarios/es`) | Publicado en su portal de datos abiertos, sin clave. No se ha encontrado una licencia escrita junto al conjunto; el mismo GTFS está en el NAP (reutilización citando la fuente). **Pendiente de confirmar con Metro Bilbao.** | «Origen de los datos: Metro Bilbao (datos abiertos)» |
+| **Metro de Málaga** — [GTFS](https://metromalaga.es/GTFS/GTFS_METRO_MALAGA.zip) | Horarios GTFS | Metro de Málaga enlaza un PDF «Acceso a datos públicos de Metro Málaga, licencia y condiciones de uso» que hoy da error 404. **Pendiente de revisar esas condiciones.** | «Origen de los datos: Metro de Málaga» |
+| **Metro de Sevilla** — [GTFS](https://metro-sevilla.es/google-transit/google_transit.zip) | Horarios GTFS (frecuencias) | Publicado por Metro de Sevilla en su web; el mismo conjunto figura en el NAP con su [licencia de datos](https://nap.transportes.gob.es/licencia-datos). | «Origen de los datos: Metro de Sevilla» |
+| **Metro de Granada (Junta de Andalucía)** — vía NAP | Horarios GTFS | Solo en el NAP, con la clave del usuario. [Licencia del NAP](https://nap.transportes.gob.es/licencia-datos). | «Powered by MITRAMS · datos explotados · Metro de Granada (Junta de Andalucía)» |
+| **FGC** — [GTFS](https://www.fgc.cat/google/google_transit.zip) | Horarios GTFS de metro (L6, L7, L8, L12) y trenes S y R (sin cremalleras, funiculares ni autobuses) | **CC BY 4.0** (catálogo de datos abiertos de FGC y datos.gob.es). | «Origen de los datos: FGC, CC BY 4.0» |
 | **OpenFreeMap / OpenStreetMap** — [términos](https://openfreemap.org/tos/) | Teselas del mapa base | Uso comercial permitido, sin límites de visualización. Atribución obligatoria: «© OpenMapTiles» y «Data from OpenStreetMap» (MapLibre la muestra con el botón ⓘ). Peticiones servidas a través de Cloudflare. Ley húngara. | Botón de atribución de MapLibre + «Acerca de» |
 
 ## Decisiones de diseño que se derivan
@@ -52,7 +56,7 @@ al tiempo real del CRTM de cada estación, que para la línea 3 solo da trenes
 hacia Moncloa. Si el CRTM corrige el GTFS, se usan sus horarios y esta consulta
 deja de hacerse. No se usa la API privada de la app de Metro de Madrid.
 
-## Metro de Valencia y Metro de Barcelona
+## Metro de Valencia y otros metros
 
 - **Valencia:** los horarios vienen del GTFS de FGV (una ruta por variante: la
   app las agrupa por número de línea y separa metro y tranvía). Las próximas
@@ -60,13 +64,12 @@ deja de hacerse. No se usa la API privada de la app de Metro de Madrid.
   abiertos; se lee al abrir la estación y cada 30 s mientras está en pantalla,
   enviando solo el código de la estación. Si la página cambia de formato, se
   muestra «sin previsión» y siguen los horarios.
-- **Barcelona:** el GTFS de TMB trae metro y autobuses; solo se importan las
-  líneas de metro (`route_type` 1) y sus estaciones. Los códigos de estación del
-  tiempo real no coinciden con los del GTFS: al actualizar se descarga la lista
-  de estaciones de metro de TMB con sus coordenadas y se usan las que están a
-  menos de 150 m de cada parada. TMB pide las claves en la URL: la app solo las
-  envía a `api.tmb.cat`, nunca las muestra en los mensajes de error y las guarda
-  cifradas en el móvil.
+- **Bilbao, Málaga, Sevilla, Granada y FGC:** solo horarios programados (sin
+  tiempo real). Metro Bilbao publica las dos líneas como una sola ruta; la app
+  la muestra como «Metro Bilbao» con todos sus destinos. Del GTFS de FGC solo se
+  importan el metro y los trenes S y R.
+- **Barcelona (TMB):** retirado en la 0.7.0. Al actualizar, la app borra sus
+  datos y las claves guardadas.
 
 ## Fuentes no incluidas y por qué
 

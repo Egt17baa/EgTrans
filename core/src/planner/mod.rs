@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use crate::catalog::{TransportMode, mode_for};
 use crate::error::{CoreError, Result};
 use crate::queries::{feed_mode, haversine_m, natural_key};
-use crate::timeutil::{date_to_int, local_date};
+use crate::timeutil::{add_days, date_to_int, local_date, zoned};
 use raptor::{Network, RawLeg};
 use timetable::TripRun;
 
@@ -30,15 +30,59 @@ const CERCANIAS_RADIUS_M: f64 = 60_000.0;
 const MAX_SEARCHES: usize = 30;
 /// Como mucho estos resultados.
 const MAX_RESULTS: u32 = 5;
+/// Hora más lejana que se acepta (1/1/2100): evita desbordar al sumar ventanas.
+const LATEST_TIME: i64 = 4_102_444_800;
+/// Antes de esta hora siguen los trenes del día de servicio anterior.
+const SERVICE_DAY_ENDS_H: i8 = 4;
 
-/// Redes que entran en el planificador: trenes de cercanías y metros.
-pub const PLANNER_FEEDS: [&str; 5] = [
-    "renfe-cercanias",
-    "crtm-metro",
-    "crtm-metro-ligero",
-    "fgv-metrovalencia",
-    "tmb-metro",
-];
+/// Qué redes usa el planificador.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum PlanNetwork {
+    /// Cercanías y metros.
+    All,
+    /// Cualquier núcleo de Cercanías.
+    Cercanias,
+    /// Cualquier metro, metro ligero o tranvía de las redes de metro.
+    Metro,
+}
+
+impl PlanNetwork {
+    fn includes(self, mode: TransportMode) -> bool {
+        let cercanias = mode == TransportMode::Cercanias;
+        let metro = matches!(mode, TransportMode::Metro | TransportMode::MetroLigero);
+        match self {
+            Self::All => cercanias || metro,
+            Self::Cercanias => cercanias,
+            Self::Metro => metro,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::All => "Cercanías ni metro",
+            Self::Cercanias => "Cercanías",
+            Self::Metro => "metro",
+        }
+    }
+}
+
+/// Identificadores de las redes que usa el planificador con `network` (para la app).
+#[uniffi::export]
+pub fn planner_feed_ids(network: PlanNetwork) -> Vec<String> {
+    planner_feeds(network)
+        .into_iter()
+        .map(String::from)
+        .collect()
+}
+
+/// Redes del catálogo que entran en el planificador con `network`, en su orden.
+pub fn planner_feeds(network: PlanNetwork) -> Vec<&'static str> {
+    crate::catalog::FEEDS
+        .iter()
+        .filter(|f| network.includes(f.mode))
+        .map(|f| f.id)
+        .collect()
+}
 
 /// Parada con hora (andén) que usa el cálculo.
 #[derive(Debug, Clone, PartialEq)]
@@ -146,14 +190,46 @@ pub fn plan(
     arrive_by: bool,
     max_results: u32,
 ) -> Result<Vec<Journey>> {
+    plan_with(
+        conn,
+        origin,
+        destination,
+        time,
+        arrive_by,
+        max_results,
+        PlanNetwork::All,
+    )
+}
+
+/// Como [`plan`], pero solo con las redes de `network`.
+pub fn plan_with(
+    conn: &Connection,
+    origin: &PlaceRef,
+    destination: &PlaceRef,
+    time: i64,
+    arrive_by: bool,
+    max_results: u32,
+    network: PlanNetwork,
+) -> Result<Vec<Journey>> {
+    if !(0..=LATEST_TIME).contains(&time) {
+        return Err(CoreError::data("Esa hora no es válida"));
+    }
     let max = max_results.clamp(1, MAX_RESULTS) as usize;
-    let from_stops = resolve(conn, origin)?;
-    let to_stops = resolve(conn, destination)?;
+    let allowed = planner_feeds(network);
+    let from_stops = only_in(conn, origin, resolve(conn, origin)?, &allowed, network)?;
+    let to_stops = only_in(
+        conn,
+        destination,
+        resolve(conn, destination)?,
+        &allowed,
+        network,
+    )?;
     let same_group = origin.stops.iter().any(|s| destination.stops.contains(s));
     if same_group || from_stops.iter().any(|s| to_stops.contains(s)) {
         return Err(CoreError::data("El origen y el destino son el mismo lugar"));
     }
-    check_window(conn, from_stops.iter().chain(&to_stops), time)?;
+    check_window(conn, &from_stops, time)?;
+    check_window(conn, &to_stops, time)?;
     let notices = notices(conn, origin, destination, &from_stops, &to_stops)?;
 
     let mut stops = StopIndex::default();
@@ -175,7 +251,7 @@ pub fn plan(
                     .any(|&(clat, clon)| haversine_m(lat, lon, clat, clon) <= CERCANIAS_RADIUS_M)
             })
     };
-    let feeds = installed_feeds(conn)?;
+    let feeds = installed_feeds(conn, &allowed)?;
     let (lo, hi) = if arrive_by {
         (time - WINDOW_S - MAX_TRAVEL_S, time)
     } else {
@@ -334,21 +410,23 @@ fn pareto(mut all: Vec<(i64, i64, usize, Vec<RawLeg>)>) -> Vec<(i64, i64, usize,
     keep
 }
 
-/// Comprueba que hay horarios descargados para el día de `time` en alguna red.
-fn check_window<'a>(
-    conn: &Connection,
-    stops: impl Iterator<Item = &'a (String, String)>,
-    time: i64,
-) -> Result<()> {
-    let day = date_to_int(local_date(time));
-    let feeds: BTreeSet<&str> = stops.map(|(f, _)| f.as_str()).collect();
+/// Comprueba que alguna red de `stops` (un extremo del trayecto) tiene horarios del día
+/// de `time`; de madrugada vale también el día anterior, cuyos trenes siguen pasada la
+/// medianoche (24:xx).
+fn check_window(conn: &Connection, stops: &[(String, String)], time: i64) -> Result<()> {
+    let date = local_date(time);
+    let mut days = vec![date_to_int(date)];
+    if zoned(time).hour() < SERVICE_DAY_ENDS_H {
+        days.push(date_to_int(add_days(date, -1)));
+    }
+    let feeds: BTreeSet<&str> = stops.iter().map(|(f, _)| f.as_str()).collect();
     let mut st =
         conn.prepare_cached("SELECT window_start, window_end FROM feeds WHERE feed = ?1")?;
     for feed in feeds {
         let window: Option<(i64, i64)> = st
             .query_row([feed], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        if window.is_some_and(|(a, b)| (a..=b).contains(&day)) {
+        if window.is_some_and(|(a, b)| days.iter().any(|d| (a..=b).contains(d))) {
             return Ok(());
         }
     }
@@ -397,15 +475,52 @@ fn notices(
         .collect())
 }
 
-fn installed_feeds(conn: &Connection) -> Result<Vec<&'static str>> {
+fn installed_feeds(conn: &Connection, allowed: &[&'static str]) -> Result<Vec<&'static str>> {
     let mut st = conn.prepare_cached("SELECT 1 FROM feeds WHERE feed = ?1")?;
     let mut out = Vec::new();
-    for feed in PLANNER_FEEDS {
+    for &feed in allowed {
         if st.exists([feed])? {
             out.push(feed);
         }
     }
     Ok(out)
+}
+
+/// Deja solo los andenes de las redes `allowed`; si no queda ninguno, lo dice con el
+/// nombre del lugar.
+fn only_in(
+    conn: &Connection,
+    place: &PlaceRef,
+    stops: Vec<(String, String)>,
+    allowed: &[&str],
+    network: PlanNetwork,
+) -> Result<Vec<(String, String)>> {
+    let kept: Vec<(String, String)> = stops
+        .into_iter()
+        .filter(|(f, _)| allowed.contains(&f.as_str()))
+        .collect();
+    if kept.is_empty() {
+        let name = place_name(conn, place)?;
+        return Err(CoreError::not_found(format!(
+            "«{name}» no tiene estación de {}",
+            network.label()
+        )));
+    }
+    Ok(kept)
+}
+
+/// Nombre que se muestra de un lugar: el de su primera estación.
+fn place_name(conn: &Connection, place: &PlaceRef) -> Result<String> {
+    let mut st = conn.prepare_cached("SELECT name FROM stops WHERE feed = ?1 AND stop_id = ?2")?;
+    for s in &place.stops {
+        if let Some(name) = st
+            .query_row(params![s.feed_id, s.stop_id], |r| r.get::<_, String>(0))
+            .optional()?
+        {
+            return Ok(name);
+        }
+    }
+    Ok("El lugar".to_string())
 }
 
 /// `(nombre, estación padre, lat, lon)` de una parada.

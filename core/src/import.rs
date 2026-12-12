@@ -274,6 +274,10 @@ pub fn import_zip_then<R: Read + Seek>(
     )
 }
 
+/// Frecuencias que se aceptan (`headway_secs`).
+pub(crate) const MIN_HEADWAY_S: i64 = 30;
+pub(crate) const MAX_HEADWAY_S: i64 = 86_400;
+
 /// Como [`import_zip_then`], pero solo con las líneas de los `route_types` dados
 /// (vacío: todas). Las paradas que no usa ninguna línea importada se quitan, salvo
 /// las estaciones de las que sí se usan y sus accesos.
@@ -493,7 +497,8 @@ pub fn import_zip_filtered<R: Read + Seek>(
             ) else {
                 continue;
             };
-            if h > 0 {
+            // Frecuencias razonables: entre 30 s y un día, y un intervalo que avanza.
+            if (MIN_HEADWAY_S..=MAX_HEADWAY_S).contains(&h) && e > s {
                 ins.execute(params![feed, t.get(tid), s, e, h])?;
             }
         }

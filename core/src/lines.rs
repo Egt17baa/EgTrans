@@ -12,9 +12,8 @@ use crate::queries::{feed_mode, haversine_m, natural_key, placeholders};
 
 const CERCANIAS: &str = "renfe-cercanias";
 const LARGA_DISTANCIA: &str = "renfe-ld";
-/// Redes que publican una ruta por variante (Metrovalencia) o pueden hacerlo (TMB):
-/// sus líneas se agrupan por número.
-const BY_NUMBER: [&str; 2] = ["fgv-metrovalencia", "tmb-metro"];
+/// Redes que publican una ruta por variante (Metrovalencia): sus líneas se agrupan por número.
+const BY_NUMBER: [&str; 1] = ["fgv-metrovalencia"];
 /// En Metrovalencia el tranvía va en el mismo feed que el metro: secciones aparte.
 const METROVALENCIA: &str = "fgv-metrovalencia";
 /// Distancia máxima para considerar transbordo entre redes distintas.

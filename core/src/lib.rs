@@ -25,7 +25,6 @@ pub mod queries;
 pub mod realtime;
 pub mod text;
 pub mod timeutil;
-pub mod tmb;
 
 pub use catalog::{FeedInfo, RealtimeKind, TransportMode};
 pub use crtm::CrtmArrival;
@@ -34,7 +33,6 @@ pub use engine::{EgTrans, SyncListener};
 pub use error::CoreError;
 pub use import::ImportStats;
 pub use model::*;
-pub use tmb::TmbCredentials;
 
 /// Versión del núcleo (para la pantalla "Acerca de").
 #[uniffi::export]

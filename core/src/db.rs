@@ -100,15 +100,8 @@ CREATE TABLE IF NOT EXISTS line_itineraries(
     stop_id TEXT NOT NULL,
     PRIMARY KEY(feed, route_id, itinerary, seq)
 ) WITHOUT ROWID;
--- Estaciones de metro de TMB con su código de tiempo real (iTransit).
-CREATE TABLE IF NOT EXISTS tmb_stations(
-    feed TEXT NOT NULL,
-    code TEXT NOT NULL,
-    name TEXT NOT NULL,
-    lat REAL NOT NULL,
-    lon REAL NOT NULL,
-    PRIMARY KEY(feed, code)
-) WITHOUT ROWID;
+-- Tabla del Metro de Barcelona (retirado en la 0.7.0).
+DROP TABLE IF EXISTS tmb_stations;
 "#;
 
 pub fn open(path: &Path) -> Result<Connection> {
@@ -118,20 +111,54 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+/// Tablas con datos de cada red.
+const FEED_TABLES: [&str; 10] = [
+    "stops",
+    "routes",
+    "trips",
+    "stop_times",
+    "service_dates",
+    "frequencies",
+    "untimed_trips",
+    "stop_routes",
+    "line_itineraries",
+    "feeds",
+];
+
+/// Borra los datos de las redes que ya no están en el catálogo (p. ej. el Metro de
+/// Barcelona, retirado en la 0.7.0).
+pub fn remove_retired_feeds(conn: &Connection) -> Result<()> {
+    // Se miran todas las tablas, no solo `feeds`: una importación o un borrado
+    // interrumpidos pueden haber dejado filas sin su red.
+    let union = FEED_TABLES
+        .iter()
+        .map(|t| format!("SELECT DISTINCT feed FROM {t}"))
+        .collect::<Vec<_>>()
+        .join(" UNION ");
+    let retired: Vec<String> = {
+        let mut st = conn.prepare(&union)?;
+        st.query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?
+            .into_iter()
+            .filter(|f| crate::catalog::find(f).is_none())
+            .collect()
+    };
+    if retired.is_empty() {
+        return Ok(());
+    }
+    conn.execute_batch("BEGIN")?;
+    for feed in &retired {
+        if let Err(e) = delete_feed(conn, feed) {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(e);
+        }
+    }
+    conn.execute_batch("COMMIT")?;
+    Ok(())
+}
+
 pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
-    for table in [
-        "stops",
-        "routes",
-        "trips",
-        "stop_times",
-        "service_dates",
-        "frequencies",
-        "untimed_trips",
-        "stop_routes",
-        "line_itineraries",
-        "tmb_stations",
-        "feeds",
-    ] {
+    for table in FEED_TABLES {
         conn.execute(&format!("DELETE FROM {table} WHERE feed = ?1"), [feed])?;
     }
     Ok(())
