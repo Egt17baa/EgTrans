@@ -2,6 +2,10 @@ package es.egtrans.app.ui.planner
 
 import es.egtrans.app.ui.common.MADRID
 import es.egtrans.app.ui.common.hhmm
+import es.egtrans.app.ui.lines.networkLabel
+import java.text.Normalizer
+import uniffi.egtrans_core.PlaceHit
+import uniffi.egtrans_core.PlaceRef
 import uniffi.egtrans_core.PlanNetwork
 import java.time.Instant
 import java.time.LocalTime
@@ -10,6 +14,24 @@ import kotlin.math.cos
 
 /** Textos del planificador (funciones puras, sin Android). */
 object PlannerFormat {
+    /** Redes de una sugerencia: «Metro de Madrid · Cercanías». */
+    fun networksText(hit: PlaceHit): String =
+        hit.place.stops.map { it.feedId }.distinct().joinToString(" · ") { networkLabel(it, it) }
+
+    private fun norm(s: String): String =
+        Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+            .lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+
+    /** La sugerencia que corresponde a un texto escrito sin elegir: la de nombre igual, o la primera. */
+    fun bestHit(text: String, hits: List<PlaceHit>): PlaceHit? {
+        val t = norm(text)
+        return hits.firstOrNull { norm(it.name) == t } ?: hits.firstOrNull()
+    }
+
+    /** Paradas de un lugar con tiempo real del CRTM (metro y metro ligero de Madrid). */
+    fun realtimeStops(place: PlaceRef): List<Pair<String, String>> =
+        place.stops.filter { it.feedId == "crtm-metro" || it.feedId == "crtm-metro-ligero" }.map { it.feedId to it.stopId }
+
     /** Texto del selector de redes. */
     fun networkLabel(n: PlanNetwork): String = when (n) {
         PlanNetwork.ALL -> "Todo"

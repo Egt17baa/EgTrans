@@ -1,5 +1,8 @@
 package es.egtrans.app.ui.planner
 
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -120,15 +123,7 @@ fun PlannerScreen(vm: PlannerViewModel, onOpenStop: (String, String) -> Unit, on
             item { SearchCard(s, vm) }
             if (s.searching || s.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) }
             s.error?.let { e -> item { Text(e, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp, 8.dp)) } }
-            if (s.editing != null) {
-                items(s.hits, key = { h -> h.place.stops.joinToString { "${it.feedId}:${it.stopId}" } }) { h ->
-                    PlaceRow(h) { vm.choose(s.editing!!, h) }
-                }
-                if (s.hits.isEmpty() && !s.searching && (if (s.editing == Field.ORIGIN) s.originText else s.destText).length >= 3) {
-                    item { Text("Sin estaciones con ese nombre en las redes descargadas.", modifier = Modifier.padding(16.dp)) }
-                }
-                return@LazyColumn
-            }
+            if (s.live.isNotEmpty()) item { LiveCard(s) }
             items(s.notices) { n -> Notice(n) }
             itemsIndexed(s.journeys) { i, j -> JourneyCard(j) { vm.open(i) } }
             if (s.journeys.isEmpty() && !s.loading && recent.isNotEmpty()) {
@@ -177,7 +172,9 @@ private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlaceField("Origen", s.originText) { vm.onQuery(Field.ORIGIN, it) }
+                    if (s.editing == Field.ORIGIN) Suggestions(s, s.originText) { vm.choose(Field.ORIGIN, it) }
                     PlaceField("Destino", s.destText) { vm.onQuery(Field.DESTINATION, it) }
+                    if (s.editing == Field.DESTINATION) Suggestions(s, s.destText) { vm.choose(Field.DESTINATION, it) }
                 }
                 IconButton(onClick = vm::swap) { Icon(Icons.Filled.SwapVert, "Intercambiar origen y destino") }
             }
@@ -258,20 +255,68 @@ private fun PlaceField(label: String, value: String, onChange: (String) -> Unit)
     )
 }
 
+/** Sugerencias justo debajo del campo que se escribe, para que el teclado no las tape. */
+@Composable
+private fun Suggestions(s: PlannerUiState, text: String, onPick: (PlaceHit) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        s.hits.take(6).forEach { h -> PlaceRow(h) { onPick(h) } }
+        if (s.hits.isEmpty() && !s.searching && text.trim().length >= 3) {
+            Text(
+                "Sin estaciones con ese nombre en las redes elegidas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(4.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun PlaceRow(h: PlaceHit, onClick: () -> Unit) {
     ListItem(
-        modifier = Modifier.glassRow().clickable(onClick = onClick),
+        modifier = Modifier.glassRow().clickable(onClickLabel = "Elegir ${h.name}", onClick = onClick),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        headlineContent = { Text(h.name) },
+        headlineContent = { Text(h.name, fontWeight = FontWeight.SemiBold) },
         supportingContent = {
-            if (h.lines.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    h.lines.forEach { LineBadge(it.shortName, it.color, it.textColor, small = true) }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(PlannerFormat.networksText(h), style = MaterialTheme.typography.labelMedium)
+                if (h.lines.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        h.lines.forEach { LineBadge(it.shortName, it.color, it.textColor, small = true) }
+                    }
                 }
             }
         },
     )
+}
+
+/** Próximos trenes en tiempo real en el origen, para las líneas que el CRTM publica sin horarios. */
+@Composable
+private fun LiveCard(s: PlannerUiState) {
+    val uriHandler = LocalUriHandler.current
+    val now = nowEpoch()
+    GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Tiempo real en ${s.liveStation.orEmpty()}", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Previsión del CRTM · Powered by CRTM",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                textDecoration = TextDecoration.Underline,
+                modifier = Modifier
+                    .clickable(onClickLabel = "Abrir www.crtm.es", role = Role.Button) { runCatching { uriHandler.openUri("https://www.crtm.es") } }
+                    .minimumInteractiveComponentSize(),
+            )
+            s.live.forEach { a ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LineBadge(a.line, null, null)
+                    Text(a.destination, modifier = Modifier.weight(1f))
+                    val m = (a.time - now) / 60
+                    Text(if (m <= 0) "ahora" else "$m min", fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
 }
 
 @Composable

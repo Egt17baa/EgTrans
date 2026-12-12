@@ -106,7 +106,7 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
 
     suspend fun lineDetails(feedId: String, lineId: String): LineDetails = withContext(io) { core.lineDetails(feedId, lineId) }
 
-    suspend fun searchPlaces(query: String): List<PlaceHit> = withContext(io) { core.searchPlaces(query, 20u) }
+    suspend fun searchPlaces(query: String, network: PlanNetwork): List<PlaceHit> = withContext(io) { core.searchPlaces(query, 20u, network) }
 
     suspend fun planJourneys(origin: PlaceRef, destination: PlaceRef, timeEpoch: Long, arriveBy: Boolean, network: PlanNetwork): List<Journey> =
         withContext(io) { core.planJourneys(origin, destination, timeEpoch, arriveBy, 5u, network) }

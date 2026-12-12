@@ -66,9 +66,9 @@ fun networkLabel(feedId: String, fallback: String): String = when (feedId) {
     "renfe-cercanias" -> "Cercanías"
     "renfe-ld" -> "AVE y Larga distancia"
     "ouigo" -> "OUIGO"
-    "emt-madrid" -> "EMT"
-    "crtm-interurbanos" -> "Interurbanos"
-    "crtm-urbanos" -> "Urbanos"
+    "emt-madrid" -> "EMT Madrid"
+    "crtm-interurbanos" -> "Interurbanos de Madrid"
+    "crtm-urbanos" -> "Urbanos de la Comunidad de Madrid"
     else -> fallback
 }
 

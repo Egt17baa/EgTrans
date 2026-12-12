@@ -55,9 +55,45 @@ class PlannerFormatTest {
         assertEquals("Cercanías y metros, combinados.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.ALL))
     }
 
-    @Test fun alCambiarDeRedSeRecalculaTambienSiSeEstaCalculando() {
-        org.junit.Assert.assertTrue(replanOnNetworkChange(PlannerUiState(loading = true)))
-        org.junit.Assert.assertTrue(replanOnNetworkChange(PlannerUiState(error = "x")))
-        org.junit.Assert.assertFalse(replanOnNetworkChange(PlannerUiState()))
+    private fun hit(name: String, vararg feeds: String) = uniffi.egtrans_core.PlaceHit(
+        name, uniffi.egtrans_core.PlaceRef(feeds.map { uniffi.egtrans_core.PlaceStop(it, "s") }), emptyList(), 40.0, -3.0,
+    )
+
+    @Test fun lasSugerenciasDicenDeQueRedSon() {
+        assertEquals("Metro de Madrid · Cercanías", PlannerFormat.networksText(hit("Sol", "crtm-metro", "renfe-cercanias", "crtm-metro")))
+        assertEquals("Metro Bilbao", PlannerFormat.networksText(hit("Abando", "metro-bilbao")))
+    }
+
+    @Test fun sinElegirSugerenciaSeUsaLaQueCoincide() {
+        val hits = listOf(hit("Nuevos Ministerios Renfe", "renfe-cercanias"), hit("Nuevos Ministerios", "crtm-metro"))
+        assertEquals("Nuevos Ministerios", PlannerFormat.bestHit("nuevos  ministerios ", hits)?.name)
+        assertEquals("Pacífico", PlannerFormat.bestHit("Pacifico", listOf(hit("Pacífico", "crtm-metro")))?.name)
+        assertEquals("Nuevos Ministerios Renfe", PlannerFormat.bestHit("Nuevos Min", hits)?.name)
+        assertEquals(null, PlannerFormat.bestHit("x", emptyList()))
+    }
+
+    @Test fun cambiarDeRedDejaElPlanificadorLimpio() {
+        val sucio = PlannerUiState(
+            originText = "Oporto", destText = "Sol", journeys = emptyList(), error = "x",
+            notices = listOf("n"), editing = Field.ORIGIN, network = uniffi.egtrans_core.PlanNetwork.METRO,
+        )
+        val limpio = sucio.withNetwork(uniffi.egtrans_core.PlanNetwork.CERCANIAS)
+        assertEquals(PlannerUiState(network = uniffi.egtrans_core.PlanNetwork.CERCANIAS, hasNetworks = sucio.hasNetworks), limpio)
+    }
+
+    @Test fun calcularSeActivaConTextoEscrito() {
+        org.junit.Assert.assertTrue(PlannerUiState(originText = "Oporto", destText = "Sol").canCalculate)
+        org.junit.Assert.assertFalse(PlannerUiState(originText = "Oporto", destText = " ").canCalculate)
+    }
+
+    @Test fun elTiempoRealSalePorLasParadasDelCrtm() {
+        val p = uniffi.egtrans_core.PlaceRef(
+            listOf(
+                uniffi.egtrans_core.PlaceStop("crtm-metro", "par_4_273"),
+                uniffi.egtrans_core.PlaceStop("renfe-cercanias", "37001"),
+                uniffi.egtrans_core.PlaceStop("crtm-metro-ligero", "x"),
+            ),
+        )
+        assertEquals(listOf("crtm-metro" to "par_4_273", "crtm-metro-ligero" to "x"), PlannerFormat.realtimeStops(p))
     }
 }

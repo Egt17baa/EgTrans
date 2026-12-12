@@ -30,7 +30,7 @@ class AutoSyncPlanTest {
 
     @Test fun primeraVezDescargaLasRedesInicialesConWifi() {
         val plan = planAutoSync(input())
-        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia"), plan.download.toSet())
+        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao"), plan.download.toSet())
         assertTrue(plan.markInitialDone)
         assertFalse(plan.askMobileConfirmation)
     }
@@ -50,19 +50,27 @@ class AutoSyncPlanTest {
         val feeds = catalog.map { if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today.plusDays(5)) else it }
         val plan = planAutoSync(input(feeds))
         assertFalse("crtm-metro" in plan.download)
-        assertEquals(4, plan.download.size)
+        assertEquals(5, plan.download.size)
     }
 
     @Test fun borradaAManoNoSeVuelveABajar() {
         val plan = planAutoSync(input(deleted = setOf("renfe-ld")))
         assertFalse("renfe-ld" in plan.download)
-        assertEquals(4, plan.download.size)
+        assertEquals(5, plan.download.size)
     }
 
-    @Test fun losMetrosDeOtrasCiudadesNoSeBajanSolos() {
+    @Test fun losMetrosDeOtrasCiudadesSeBajanSolosConWifi() {
+        // También para quien ya tenía la app (descarga inicial hecha).
+        val sinClave = planAutoSync(input(initialDone = true)).download
+        assertTrue("metro-bilbao" in sinClave)
+        assertFalse("metro-granada" in sinClave)
         val withKey = catalog.map { if (it.requiresKey) it.copy(keyAvailable = true) else it }
-        val download = planAutoSync(input(withKey)).download
-        for (id in listOf("metro-granada", "ouigo", "metro-bilbao", "tmb-metro")) assertFalse(id, id in download)
+        val download = planAutoSync(input(withKey, initialDone = true)).download
+        assertTrue("metro-granada" in download)
+        for (id in listOf("ouigo", "emt-madrid", "crtm-interurbanos")) assertFalse(id, id in download)
+        assertFalse("metro-bilbao" in planAutoSync(input(initialDone = true, deleted = setOf("metro-bilbao"))).download)
+        assertFalse("metro-bilbao" in planAutoSync(input(initialDone = true, unmetered = false)).download)
+        assertTrue(AUTO_METROS.containsAll(listOf("metro-bilbao", "metro-malaga", "metro-sevilla", "metro-granada", "fgc")))
     }
 
     @Test fun actualizaLasQueCaducanEnDosDias() {

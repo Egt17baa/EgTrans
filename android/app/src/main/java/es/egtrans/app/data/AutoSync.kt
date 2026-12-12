@@ -41,6 +41,9 @@ data class AutoSyncPlan(
 /** Redes que se descargan solas la primera vez: trenes y metros (unos 25 MB). */
 val INITIAL_FEEDS = setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia")
 
+/** Metros de otras ciudades: se bajan solos con wifi, también después de la descarga inicial. */
+val AUTO_METROS = setOf("metro-bilbao", "metro-malaga", "metro-sevilla", "metro-granada", "fgc")
+
 
 /** Se actualizan las redes cuyos horarios acaban en 2 días o menos. */
 private const val REFRESH_DAYS = 2L
@@ -63,15 +66,24 @@ fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
             return if (missing.isEmpty()) none.copy(markInitialDone = true)
             else none.copy(askMobileConfirmation = true, expiringNotice = endsBy(NOTICE_DAYS), pendingInitial = missing)
         }
-        val refresh = if (input.unmetered) endsBy(REFRESH_DAYS) else emptyList()
+        val refresh = if (input.unmetered) endsBy(REFRESH_DAYS) + missingMetros(input) else emptyList()
         return none.copy(download = (missing + refresh).distinct(), markInitialDone = true)
     }
-    return if (input.unmetered) none.copy(download = endsBy(REFRESH_DAYS)) else none.copy(expiringNotice = endsBy(NOTICE_DAYS))
+    return if (input.unmetered) {
+        none.copy(download = (endsBy(REFRESH_DAYS) + missingMetros(input)).distinct())
+    } else {
+        none.copy(expiringNotice = endsBy(NOTICE_DAYS))
+    }
 }
 
 /** Redes de la descarga inicial que aún no están (sin las borradas a mano ni las que piden una clave que no hay). */
 private fun missingInitial(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
     (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && f.id in INITIAL_FEEDS
+}.map { it.id }
+
+/** Metros de otras ciudades que faltan (sin los borrados a mano ni los que piden una clave que no hay). */
+private fun missingMetros(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
+    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && f.id in AUTO_METROS
 }.map { it.id }
 
 /** La descarga inicial está completa cuando no falta ninguna de sus redes. */
