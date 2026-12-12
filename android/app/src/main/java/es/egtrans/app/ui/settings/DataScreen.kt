@@ -166,9 +166,10 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Actualizar horarios automáticamente", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "La primera vez se descargan los trenes y metros (unos 25 MB). Después, una vez al día y solo con " +
-                                "wifi, se actualizan los horarios que caducan en 2 días o menos. Las redes que borres no se vuelven " +
-                                "a descargar solas.",
+                            "La primera vez se descargan los trenes y metros (unos 25 MB). Con wifi se descargan y se " +
+                                "mantienen al día todas las redes, también los autobuses, salvo las que piden la clave del NAP " +
+                                "(esas, con «Actualizar»). Al actualizar se borran los horarios anteriores para no llenar el móvil. " +
+                                "Las redes que borres no se vuelven a descargar solas.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

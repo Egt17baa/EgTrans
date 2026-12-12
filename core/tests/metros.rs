@@ -83,6 +83,32 @@ fn catalog_has_valencia_metro_and_fgc() {
 }
 
 #[test]
+fn catalog_has_valencia_buses() {
+    let emt = catalog::find("emt-valencia").expect("EMT València");
+    assert_eq!(emt.mode, TransportMode::BusUrbano);
+    assert!(!emt.requires_nap_key);
+    // Recurso del portal de datos abiertos del Ajuntament: el enlace no cambia al publicar.
+    assert!(
+        emt.url
+            .starts_with("https://opendata.vlci.valencia.es/dataset/"),
+        "{}",
+        emt.url
+    );
+    assert!(emt.license.contains("CC BY 4.0"));
+
+    let gva = catalog::find("gva-autobuses").expect("autobuses de la Generalitat");
+    assert_eq!(gva.mode, TransportMode::BusInterurbano);
+    assert!(!gva.requires_nap_key);
+    assert!(
+        gva.url.starts_with("https://dadesobertes.gva.es/dataset/"),
+        "{}",
+        gva.url
+    );
+    assert!(gva.license.contains("CC BY"));
+    assert!(gva.attribution.contains("Generalitat Valenciana"));
+}
+
+#[test]
 fn only_metro_lines_and_their_stops_are_imported_with_a_filter() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.sqlite")).unwrap();

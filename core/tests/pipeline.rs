@@ -286,3 +286,50 @@ fn reimport_replaces_previous_data() {
     assert_eq!(n, 6);
     drop(dir);
 }
+
+/// Tamaño en disco de la base y su diario WAL.
+fn disk_size(dir: &std::path::Path) -> u64 {
+    ["t.sqlite", "t.sqlite-wal"]
+        .iter()
+        .filter_map(|f| std::fs::metadata(dir.join(f)).ok())
+        .map(|m| m.len())
+        .sum()
+}
+
+#[test]
+fn deleted_data_does_not_keep_taking_disk_space() {
+    let (dir, conn) = setup("20271231");
+    // Una red grande (unos 20 MB) que luego se borra o se sustituye por otra más pequeña.
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+         INSERT INTO stops(feed, stop_id, name, norm, lat, lon, location_type)
+         SELECT 'grande', 'p' || i, printf('Parada %d %s', i, hex(randomblob(40))), 'parada', 40.0, -3.0, 0 FROM n;",
+    )
+    .unwrap();
+    db::compact(&conn).unwrap();
+    let full = disk_size(dir.path());
+    assert!(full > 15_000_000, "{full}");
+    db::delete_feed(&conn, "grande").unwrap();
+    assert!(db::compact(&conn).unwrap(), "debería compactar");
+    let after = disk_size(dir.path());
+    assert!(after < full / 4, "{after} de {full}");
+    // Los datos que quedan siguen ahí.
+    let n: i64 = conn
+        .query_row("SELECT COUNT(*) FROM stops", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 6);
+    // Sin espacio libre que recuperar, no se hace nada.
+    assert!(!db::compact(&conn).unwrap());
+}
+
+#[test]
+fn an_interrupted_download_is_removed_on_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let leftover = dir.path().join("emt-madrid.download");
+    std::fs::write(&leftover, vec![0u8; 1024]).unwrap();
+    let keep = dir.path().join("notas.txt");
+    std::fs::write(&keep, "x").unwrap();
+    let _engine = egtrans_core::EgTrans::new(dir.path().to_string_lossy().into_owned()).unwrap();
+    assert!(!leftover.exists());
+    assert!(keep.exists());
+}

@@ -91,7 +91,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
     /** Vuelve a mirar si hay alguna red del planificador descargada (al volver de «Datos»). */
     fun refreshNetworks() {
         viewModelScope.launch {
-            val any = runCatching { repo.feeds().any { it.installed && it.id in plannerFeeds(PlanNetwork.ALL) } }.getOrDefault(true)
+            val any = runCatching { repo.feeds().any { it.installed && PlanNetwork.entries.any { n -> it.id in plannerFeeds(n) } } }.getOrDefault(true)
             _state.update { it.copy(hasNetworks = any) }
         }
     }
@@ -177,11 +177,7 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
             try {
                 val stop = repo.nearbyStations(lat, lon, plannerFeeds(_state.value.network)).firstOrNull()
                 if (stop == null) {
-                    _state.update { it.copy(error = when (_state.value.network) {
-                        PlanNetwork.CERCANIAS -> "No hay estaciones de Cercanías cerca."
-                        PlanNetwork.METRO -> "No hay estaciones de metro cerca."
-                        PlanNetwork.ALL -> "No hay estaciones de tren o metro cerca."
-                    }) }
+                    _state.update { it.copy(error = PlannerFormat.nothingNearby(_state.value.network)) }
                 } else {
                     set(field, PlaceChoice(stop.name, PlaceRef(listOf(PlaceStop(stop.feedId, stop.stopId))), stop.lat, stop.lon))
                 }

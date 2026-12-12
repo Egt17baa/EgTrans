@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 
-use super::{PlaceHit, PlaceRef, PlaceStop, PlanNetwork, planner_feeds};
+use super::{PlaceHit, PlaceRef, PlaceStop, PlanNetwork, every_planner_feed, planner_feeds};
 use crate::error::{CoreError, Result};
 use crate::lines::{TransferLine, bbox};
 use crate::queries::{feed_mode, haversine_m, natural_key, placeholders, words_condition};
@@ -51,7 +51,7 @@ pub fn search_places_in(
         return Ok(vec![]);
     }
     // Se agrupa con todas las redes para que un lugar sea el mismo con cualquier selector.
-    let all = planner_feeds(PlanNetwork::All);
+    let all = every_planner_feed();
     let first_word = 3 + n;
     let all_words = words_condition("s.norm", first_word, words.len());
     let sql = format!(

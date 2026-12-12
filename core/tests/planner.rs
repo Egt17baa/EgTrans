@@ -163,6 +163,8 @@ fn search_groups_stations_of_different_networks() {
         stops_of(&hits[0].place),
         vec![
             ("crtm-metro".to_string(), "par_4_1".to_string()),
+            // La parada de autobús de al lado: sirve con «Autobuses».
+            ("emt-madrid".to_string(), "100".to_string()),
             ("renfe-cercanias".to_string(), "18000".to_string()),
         ]
     );
@@ -188,8 +190,73 @@ fn search_ignores_networks_outside_the_planner() {
     let (_d, conn) = madrid();
     let hits = planner::search_places(&conn, "callao", 10).unwrap();
     assert!(hits.is_empty(), "{hits:?}");
+    // La parada «Sol» de la EMT forma parte del lugar (sirve con «Autobuses»),
+    // pero con trenes y metro no se enseñan sus líneas.
     let sol = planner::search_places(&conn, "sol", 10).unwrap();
-    assert!(sol[0].place.stops.iter().all(|s| s.feed_id != "emt-madrid"));
+    assert!(
+        sol[0].lines.iter().all(|l| l.feed_id != "emt-madrid"),
+        "{:?}",
+        sol[0].lines
+    );
+}
+
+#[test]
+fn buses_plan_between_bus_stops() {
+    use egtrans_core::planner::PlanNetwork;
+    let (_d, conn) = madrid();
+    let from = planner::search_places_in(&conn, "sol", 5, PlanNetwork::Bus)
+        .unwrap()
+        .remove(0);
+    assert!(
+        from.lines.iter().all(|l| l.feed_id == "emt-madrid"),
+        "{:?}",
+        from.lines
+    );
+    let to = planner::search_places_in(&conn, "callao", 5, PlanNetwork::Bus)
+        .unwrap()
+        .remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &from.place,
+        &to.place,
+        at(7, 55),
+        false,
+        5,
+        PlanNetwork::Bus,
+    )
+    .unwrap();
+    let rides: Vec<&str> = got[0]
+        .legs
+        .iter()
+        .filter_map(|l| match l {
+            planner::Leg::Ride { line, .. } => Some(line.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rides, ["51"], "{:?}", got[0]);
+}
+
+#[test]
+fn a_station_without_buses_says_so() {
+    use egtrans_core::planner::PlanNetwork;
+    let (_d, conn) = madrid();
+    let from = planner::search_places(&conn, "pacifico", 5)
+        .unwrap()
+        .remove(0);
+    let to = planner::search_places(&conn, "sol", 5).unwrap().remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &from.place,
+        &to.place,
+        at(7, 55),
+        false,
+        5,
+        PlanNetwork::Bus,
+    );
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if msg == "«Pacífico» no tiene parada de autobús"),
+        "{got:?}"
+    );
 }
 
 #[test]
@@ -202,6 +269,7 @@ fn resolve_expands_platforms() {
         got,
         vec![
             ("crtm-metro".to_string(), "4_1".to_string()),
+            ("emt-madrid".to_string(), "100".to_string()),
             ("renfe-cercanias".to_string(), "18000".to_string()),
         ]
     );
@@ -691,6 +759,17 @@ fn planner_networks_come_from_the_catalog() {
     for id in ["renfe-ld", "ouigo", "emt-madrid", "crtm-interurbanos"] {
         assert!(!all.contains(&id), "{id} no es Cercanías ni metro");
     }
+    let bus = planner_feeds(PlanNetwork::Bus);
+    for id in [
+        "emt-madrid",
+        "crtm-interurbanos",
+        "crtm-urbanos",
+        "emt-valencia",
+        "gva-autobuses",
+    ] {
+        assert!(bus.contains(&id), "falta {id} en {bus:?}");
+    }
+    assert!(bus.iter().all(|f| !all.contains(f)), "{bus:?}");
 }
 
 #[test]

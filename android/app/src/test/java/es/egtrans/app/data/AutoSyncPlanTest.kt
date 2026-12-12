@@ -30,7 +30,11 @@ class AutoSyncPlanTest {
 
     @Test fun primeraVezDescargaLasRedesInicialesConWifi() {
         val plan = planAutoSync(input())
-        assertEquals(setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao"), plan.download.toSet())
+        // Con wifi se baja todo lo que no pide clave, empezando por trenes y metros.
+        assertEquals(
+            listOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao", "emt-madrid", "crtm-interurbanos"),
+            plan.download,
+        )
         assertTrue(plan.markInitialDone)
         assertFalse(plan.askMobileConfirmation)
     }
@@ -43,6 +47,7 @@ class AutoSyncPlanTest {
         // Si el usuario ya aceptó los datos móviles, se descarga.
         val ok = planAutoSync(input(unmetered = false, confirmed = true))
         assertFalse(ok.askMobileConfirmation)
+        // Con datos móviles solo las iniciales: los autobuses esperan al wifi.
         assertEquals(5, ok.download.size)
     }
 
@@ -50,27 +55,22 @@ class AutoSyncPlanTest {
         val feeds = catalog.map { if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today.plusDays(5)) else it }
         val plan = planAutoSync(input(feeds))
         assertFalse("crtm-metro" in plan.download)
-        assertEquals(5, plan.download.size)
+        // Las 4 iniciales que faltan y, con wifi, Metro Bilbao y los autobuses.
+        assertEquals(7, plan.download.size)
     }
 
     @Test fun borradaAManoNoSeVuelveABajar() {
         val plan = planAutoSync(input(deleted = setOf("renfe-ld")))
         assertFalse("renfe-ld" in plan.download)
-        assertEquals(5, plan.download.size)
+        assertEquals(7, plan.download.size)
     }
 
-    @Test fun losMetrosDeOtrasCiudadesSeBajanSolosConWifi() {
-        // También para quien ya tenía la app (descarga inicial hecha).
-        val sinClave = planAutoSync(input(initialDone = true)).download
-        assertTrue("metro-bilbao" in sinClave)
-        assertFalse("metro-granada" in sinClave)
-        val withKey = catalog.map { if (it.requiresKey) it.copy(keyAvailable = true) else it }
-        val download = planAutoSync(input(withKey, initialDone = true)).download
-        assertTrue("metro-granada" in download)
-        for (id in listOf("ouigo", "emt-madrid", "crtm-interurbanos")) assertFalse(id, id in download)
+    @Test fun todoLoQueNoPideClaveSeBajaSoloConWifi() {
+        // También para quien ya tenía la app (descarga inicial hecha): metros y autobuses.
+        val download = planAutoSync(input(initialDone = true)).download
+        for (id in listOf("metro-bilbao", "emt-madrid", "crtm-interurbanos")) assertTrue(id, id in download)
         assertFalse("metro-bilbao" in planAutoSync(input(initialDone = true, deleted = setOf("metro-bilbao"))).download)
-        assertFalse("metro-bilbao" in planAutoSync(input(initialDone = true, unmetered = false)).download)
-        assertTrue(AUTO_METROS.containsAll(listOf("metro-bilbao", "metro-malaga", "metro-sevilla", "metro-granada", "fgc")))
+        assertTrue(planAutoSync(input(initialDone = true, unmetered = false)).download.isEmpty())
     }
 
     @Test fun actualizaLasQueCaducanEnDosDias() {
@@ -81,8 +81,8 @@ class AutoSyncPlanTest {
             feed("fgv-metrovalencia"),
         )
         val plan = planAutoSync(input(feeds, initialDone = true))
-        // También las de autobús bajadas a mano; las que no están instaladas no.
-        assertEquals(listOf("renfe-cercanias", "emt-madrid"), plan.download)
+        // Primero las que caducan; después las que faltan.
+        assertEquals(listOf("renfe-cercanias", "emt-madrid", "fgv-metrovalencia"), plan.download)
         assertTrue(plan.expiringNotice.isEmpty())
         assertFalse(plan.markInitialDone)
     }
@@ -105,15 +105,16 @@ class AutoSyncPlanTest {
         assertEquals(AutoSyncPlan(emptyList(), emptyList(), askMobileConfirmation = false, markInitialDone = false), planAutoSync(input(feeds, autoSync = false, initialDone = true, unmetered = false)))
     }
 
-    @Test fun ouigoYAutobusesNuncaSeDescarganSolos() {
-        val withNap = catalog.map { if (it.id == "ouigo") it.copy(keyAvailable = true) else it }
-        val plan = planAutoSync(input(withNap))
-        assertFalse("ouigo" in plan.download)
-        assertFalse("emt-madrid" in plan.download)
-        assertFalse("crtm-interurbanos" in plan.download)
-        // Una red con clave instalada que se ha quedado sin ella no se actualiza.
-        val noKey = listOf(feed("ouigo", installed = true, end = today, requiresKey = true, key = false))
-        assertTrue(planAutoSync(input(noKey, initialDone = true)).download.isEmpty())
+    @Test fun lasQuePidenClaveDelNapNuncaSeDescarganSolas() {
+        val withKey = catalog.map { if (it.requiresKey) it.copy(keyAvailable = true) else it }
+        for (initialDone in listOf(false, true)) {
+            val plan = planAutoSync(input(withKey, initialDone = initialDone))
+            assertFalse("ouigo" in plan.download)
+            assertFalse("metro-granada" in plan.download)
+        }
+        // Ni se actualizan solas aunque caduquen y haya clave: se actualizan a mano.
+        val installed = listOf(feed("ouigo", installed = true, end = today, requiresKey = true, key = true))
+        assertTrue(planAutoSync(input(installed, initialDone = true)).download.isEmpty())
     }
 
     @Test fun fechaDelNucleo() {

@@ -157,6 +157,26 @@ pub fn remove_retired_feeds(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Espacio libre a partir del cual se compacta la base: 8 MiB y al menos el 10 % del archivo.
+const COMPACT_MIN_FREE: i64 = 8 << 20;
+
+/// Devuelve al sistema el espacio de los datos borrados o sustituidos: vacía el
+/// diario WAL y, si queda bastante espacio libre dentro del archivo, lo compacta
+/// (`VACUUM`). Devuelve si se compactó. No debe llamarse dentro de una transacción.
+pub fn compact(conn: &Connection) -> Result<bool> {
+    let pragma = |name: &str| conn.query_row(&format!("PRAGMA {name}"), [], |r| r.get::<_, i64>(0));
+    let page = pragma("page_size")?;
+    let free = pragma("freelist_count")?.saturating_mul(page);
+    let total = pragma("page_count")?.saturating_mul(page);
+    let worth = free >= COMPACT_MIN_FREE && free.saturating_mul(10) >= total;
+    if worth {
+        conn.execute_batch("VACUUM")?;
+    }
+    // Vacía el WAL (tras una importación puede ocupar tanto como los datos).
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(worth)
+}
+
 pub fn delete_feed(conn: &Connection, feed: &str) -> Result<()> {
     for table in FEED_TABLES {
         conn.execute(&format!("DELETE FROM {table} WHERE feed = ?1"), [feed])?;

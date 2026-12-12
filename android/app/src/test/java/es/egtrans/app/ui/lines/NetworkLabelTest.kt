@@ -9,4 +9,9 @@ class NetworkLabelTest {
         assertEquals("Urbanos de la Comunidad de Madrid", networkLabel("crtm-urbanos", ""))
         assertEquals("EMT Madrid", networkLabel("emt-madrid", ""))
     }
+
+    @Test fun losAutobusesDeValenciaTienenNombre() {
+        assertEquals("EMT València", networkLabel("emt-valencia", ""))
+        assertEquals("Interurbanos de la Comunitat Valenciana", networkLabel("gva-autobuses", ""))
+    }
 }

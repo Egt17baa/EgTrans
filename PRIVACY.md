@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 12/12/2026 · Versión 8
+Fecha: 12/12/2026 · Versión 9
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -11,7 +11,7 @@ que corresponda.
 
 | Dato | Para qué | Dónde se guarda | A quién se envía |
 |---|---|---|---|
-| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV, Metro Bilbao, Metro de Málaga, Metro de Sevilla o FGC |
+| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV, Metro Bilbao, Metro de Málaga, Metro de Sevilla, FGC, el Ajuntament de València (`opendata.vlci.valencia.es`) o la Generalitat Valenciana (`dadesobertes.gva.es`) |
 | Ubicación (opcional, solo si pulsas «Paradas cercanas» o, en el planificador, «Estación cercana como origen») | Buscar paradas o estaciones a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
 | Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
 | Trayectos del planificador (origen, destino y los 5 últimos trayectos) | Calcular el viaje y repetirlo con un toque | Los 5 últimos, solo en tu móvil; se borran al borrar los datos de la app o desinstalarla | A nadie: el planificador calcula todo en el móvil con los horarios descargados |
@@ -31,9 +31,12 @@ servicios que la descarga manual, sin enviar nada más:
   caducar.
 - El botón «Actualizar ahora» descarga, con la conexión que tengas, solo las
   redes que el aviso dice que caducan.
-- Los metros de otras ciudades (Bilbao, Málaga, Sevilla, FGC y, si has puesto
-  la clave del NAP, Granada) también se descargan solos, solo con wifi. Si
-  borras uno en Datos, no se vuelve a bajar.
+- Con wifi se descargan y se mantienen al día solas todas las redes que no
+  piden la clave del NAP (trenes, metros y autobuses de Madrid y Valencia). Si
+  borras una en Datos, no se vuelve a bajar. Las que piden la clave del NAP
+  (OUIGO y Metro de Granada) solo se descargan y actualizan cuando lo pides.
+- Al actualizar una red se borran sus horarios anteriores y la app devuelve al
+  móvil el espacio que ocupaban.
 - En el planificador, si no hay trayecto por una línea que el CRTM publica sin
   horarios (como la línea 3 de Metro de Madrid), la app pide al CRTM los
   próximos trenes de la estación de origen, igual que en la pantalla de la
@@ -80,6 +83,13 @@ terceros que recojan datos.
 
 La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite
 hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
+
+## Cambios de la versión 9
+
+- Nuevas fuentes: autobuses de la EMT de València (Ajuntament de València) e
+  interurbanos de la Comunitat Valenciana (Generalitat Valenciana).
+- Con wifi se descargan solas todas las redes que no piden la clave del NAP;
+  las del NAP, solo cuando lo pides.
 
 ## Cambios de la versión 8
 
