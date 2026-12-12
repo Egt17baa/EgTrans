@@ -189,8 +189,6 @@ impl Network {
             is_target[d] = true;
         }
         let rounds = MAX_RIDES + 1;
-        // Llegada con k trenes como mucho, y llegadas nuevas de la ronda (en tren o a pie).
-        let mut arr = vec![vec![INF; n]; rounds];
         // Hora a la que se puede coger un tren en cada parada (con el cambio incluido).
         let mut ready = vec![vec![INF; n]; rounds];
         let mut ride_t = vec![vec![INF; n]; rounds];
@@ -208,7 +206,6 @@ impl Network {
 
         for &o in origins {
             ride_t[0][o] = t0;
-            arr[0][o] = t0;
             ready[0][o] = t0;
             best[o] = t0;
             best_ready[o] = t0;
@@ -230,7 +227,6 @@ impl Network {
                     seconds: fp.seconds,
                     meters: fp.meters,
                 });
-                arr[0][fp.to] = t;
                 ready[0][fp.to] = ready[0][fp.to].min(t);
                 best_ready[fp.to] = t;
                 if !marked[fp.to] {
@@ -241,7 +237,6 @@ impl Network {
         }
 
         for k in 1..rounds {
-            arr[k] = arr[k - 1].clone();
             ready[k] = ready[k - 1].clone();
             let mut queue: BTreeMap<usize, usize> = BTreeMap::new();
             for &s in &marked_list {
@@ -270,7 +265,6 @@ impl Network {
                                 board,
                                 alight: pos,
                             });
-                            arr[k][s] = a;
                             ready[k][s] = ready[k][s].min(a + self.change[s]);
                             best[s] = a;
                             best_ready[s] = best_ready[s].min(a + self.change[s]);
@@ -313,7 +307,6 @@ impl Network {
                         seconds: fp.seconds,
                         meters: fp.meters,
                     });
-                    arr[k][fp.to] = t;
                     ready[k][fp.to] = ready[k][fp.to].min(t);
                     best_ready[fp.to] = t;
                     if is_target[fp.to] {

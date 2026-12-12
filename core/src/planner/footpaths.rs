@@ -40,7 +40,49 @@ fn same_station(a: &StopNode, b: &StopNode) -> bool {
 /// Tramos a pie desde cada parada (índices de `stops`), en los dos sentidos.
 pub(crate) fn footpaths(stops: &[StopNode]) -> Vec<Vec<Footpath>> {
     let mut out = vec![Vec::new(); stops.len()];
-    let mut order: Vec<usize> = (0..stops.len()).collect();
+    let mut link = |i: usize, j: usize, seconds: u32, m: f64| {
+        // Como mucho unos cientos de metros (o NaN, que da 0): cabe en u32.
+        let meters = if m.is_finite() { m.round() as u32 } else { 0 };
+        out[i].push(Footpath {
+            to: j,
+            seconds,
+            meters,
+        });
+        out[j].push(Footpath {
+            to: i,
+            seconds,
+            meters,
+        });
+    };
+    // Andenes de una misma estación: por su estación, con o sin coordenadas.
+    let mut by_station: std::collections::HashMap<(&str, &str), Vec<usize>> =
+        std::collections::HashMap::new();
+    for (i, s) in stops.iter().enumerate() {
+        let key = s.parent.as_deref().unwrap_or(&s.stop_id);
+        by_station.entry((&s.feed, key)).or_default().push(i);
+    }
+    let mut groups: Vec<Vec<usize>> = by_station.into_values().collect();
+    groups.sort_unstable();
+    for group in &groups {
+        for (k, &i) in group.iter().enumerate() {
+            for &j in &group[k + 1..] {
+                let (a, b) = (&stops[i], &stops[j]);
+                if !same_station(a, b) {
+                    continue;
+                }
+                let seconds = if a.feed == "renfe-cercanias" {
+                    SAME_STATION_CERCANIAS_S
+                } else {
+                    SAME_STATION_S
+                };
+                link(i, j, seconds, haversine_m(a.lat, a.lon, b.lat, b.lon));
+            }
+        }
+    }
+    // Estaciones cercanas: a pie, solo las que tienen coordenadas.
+    let mut order: Vec<usize> = (0..stops.len())
+        .filter(|&i| stops[i].lat.is_finite() && stops[i].lon.is_finite())
+        .collect();
     order.sort_by(|&a, &b| stops[a].lat.total_cmp(&stops[b].lat));
     for (k, &i) in order.iter().enumerate() {
         let a = &stops[i];
@@ -50,34 +92,13 @@ pub(crate) fn footpaths(stops: &[StopNode]) -> Vec<Vec<Footpath>> {
             if b.lat - a.lat > dlat {
                 break;
             }
-            let same = same_station(a, b);
-            if !same && (b.lon - a.lon).abs() > dlon {
+            if same_station(a, b) || (b.lon - a.lon).abs() > dlon {
                 continue;
             }
             let m = haversine_m(a.lat, a.lon, b.lat, b.lon);
-            let seconds = if same {
-                if a.feed == "renfe-cercanias" || b.feed == "renfe-cercanias" {
-                    SAME_STATION_CERCANIAS_S
-                } else {
-                    SAME_STATION_S
-                }
-            } else if m <= MAX_WALK_M {
-                walk_seconds(m)
-            } else {
-                continue;
-            };
-            // Como mucho unos cientos de metros: cabe en u32.
-            let meters = m.round() as u32;
-            out[i].push(Footpath {
-                to: j,
-                seconds,
-                meters,
-            });
-            out[j].push(Footpath {
-                to: i,
-                seconds,
-                meters,
-            });
+            if m <= MAX_WALK_M {
+                link(i, j, walk_seconds(m), m);
+            }
         }
     }
     for list in &mut out {
@@ -146,5 +167,29 @@ mod tests {
             node("renfe-cercanias", "b", None, 40.4030, -3.70),
         ];
         assert!(footpaths(&stops).iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn platforms_without_coordinates_are_linked_whatever_the_order() {
+        let a = node("crtm-metro", "a", Some("P"), f64::NAN, f64::NAN);
+        let b = node("crtm-metro", "b", Some("P"), 40.0, -3.0);
+        let c = node("crtm-metro", "c", Some("P"), f64::NAN, f64::NAN);
+        // Una parada lejana corta el recorrido por latitud antes de llegar a las de NaN.
+        let far = node("crtm-metro", "far", None, 41.0, -3.0);
+        for stops in [
+            vec![a.clone(), b.clone(), c.clone(), far.clone()],
+            vec![c.clone(), far.clone(), b.clone(), a.clone()],
+            vec![far, b, a, c],
+        ] {
+            let f = footpaths(&stops);
+            for (i, list) in f
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| stops[*i].stop_id != "far")
+            {
+                assert_eq!(list.len(), 2, "parada {i} de {stops:?}: {list:?}");
+                assert!(list.iter().all(|p| p.seconds == SAME_STATION_S));
+            }
+        }
     }
 }

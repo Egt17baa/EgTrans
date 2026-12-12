@@ -180,7 +180,7 @@ fn load_day(
     let mut freqs = conn.prepare_cached(
         "SELECT f.trip_id, f.start, f.end, f.headway, t.route_id, t.service_id, t.headsign
          FROM frequencies f JOIN trips t ON t.feed = f.feed AND t.trip_id = f.trip_id
-         WHERE f.feed = ?1 AND f.headway > 0 ORDER BY f.trip_id, f.start",
+         WHERE f.feed = ?1 AND f.headway BETWEEN 30 AND 86400 AND f.end > f.start ORDER BY f.trip_id, f.start",
     )?;
     let rows: Vec<FreqRow> = freqs
         .query_map([feed], |r| {

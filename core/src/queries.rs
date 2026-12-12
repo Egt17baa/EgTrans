@@ -345,7 +345,8 @@ pub fn departures(
              JOIN trips t ON t.feed = st.feed AND t.trip_id = st.trip_id
              JOIN service_dates sd ON sd.feed = t.feed AND sd.service_id = t.service_id AND sd.date = ?2
              JOIN routes r ON r.feed = t.feed AND r.route_id = t.route_id
-             WHERE f.feed = ?1 AND ?3 = ?3 AND ?4 = ?4 AND st.stop_id IN ({in_ids}) AND {not_last}"
+             WHERE f.feed = ?1 AND f.headway BETWEEN 30 AND 86400 AND f.end > f.start
+               AND ?3 = ?3 AND ?4 = ?4 AND st.stop_id IN ({in_ids}) AND {not_last}"
         );
         let mut stmt = conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params_from_iter(vals.iter()), |r| {

@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use rusqlite::{Connection, params};
 
-use super::{PLANNER_FEEDS, PlaceHit, PlaceRef, PlaceStop};
+use super::{PlaceHit, PlaceRef, PlaceStop, PlanNetwork, planner_feeds};
 use crate::error::{CoreError, Result};
 use crate::lines::{TransferLine, bbox};
 use crate::queries::{feed_mode, haversine_m, natural_key, placeholders, words_condition};
@@ -29,7 +29,7 @@ struct Station {
 }
 
 fn feeds_in(first: usize) -> String {
-    placeholders(PLANNER_FEEDS.len(), first)
+    placeholders(planner_feeds(PlanNetwork::All).len(), first)
 }
 
 /// Lugares cuyo nombre coincide con `query`, uniendo estaciones cercanas de otras redes.
@@ -39,7 +39,8 @@ pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<P
     if words.is_empty() || limit == 0 {
         return Ok(vec![]);
     }
-    let n = PLANNER_FEEDS.len();
+    let all = planner_feeds(PlanNetwork::All);
+    let n = all.len();
     let first_word = 3 + n;
     let all_words = words_condition("s.norm", first_word, words.len());
     let sql = format!(
@@ -52,7 +53,7 @@ pub fn search_places(conn: &Connection, query: &str, limit: u32) -> Result<Vec<P
     );
     let fetch = i64::from(limit).saturating_mul(4);
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&q, &fetch];
-    args.extend(PLANNER_FEEDS.iter().map(|f| f as &dyn rusqlite::ToSql));
+    args.extend(all.iter().map(|f| f as &dyn rusqlite::ToSql));
     args.extend(words.iter().map(|w| w as &dyn rusqlite::ToSql));
     let mut st = conn.prepare(&sql)?;
     let candidates: Vec<Station> = st
@@ -100,8 +101,9 @@ fn neighbours(conn: &Connection, s: &Station) -> Result<Vec<Station>> {
     );
     let mut st = conn.prepare_cached(&sql)?;
     let (a, b, c, d) = (s.lat - dlat, s.lat + dlat, s.lon - dlon, s.lon + dlon);
+    let all = planner_feeds(PlanNetwork::All);
     let mut args: Vec<&dyn rusqlite::ToSql> = vec![&a, &b, &c, &d];
-    args.extend(PLANNER_FEEDS.iter().map(|f| f as &dyn rusqlite::ToSql));
+    args.extend(all.iter().map(|f| f as &dyn rusqlite::ToSql));
     let rows: Vec<Station> = st
         .query_map(args.as_slice(), row_to_station)?
         .collect::<rusqlite::Result<_>>()?;
@@ -215,10 +217,9 @@ pub fn resolve(conn: &Connection, place: &PlaceRef) -> Result<Vec<(String, Strin
         let lt: i64 = kind
             .query_row(params![p.feed_id, p.stop_id], |r| r.get(0))
             .map_err(|_| {
-                CoreError::not_found(format!(
-                    "La estación {} ya no está en los horarios descargados; búscala de nuevo",
-                    p.stop_id
-                ))
+                CoreError::not_found(
+                    "Una de las estaciones elegidas ya no está en los horarios descargados; búscala de nuevo",
+                )
             })?;
         if lt == 0 {
             out.push((p.feed_id.clone(), p.stop_id.clone()));

@@ -652,8 +652,180 @@ fn engine_plans_with_the_public_api() {
     // Hoy (la importación usa la fecha real), a las 06:50.
     let today = egtrans_core::timeutil::local_date(egtrans_core::timeutil::now_epoch());
     let got = engine
-        .plan_journeys(from.place, to.place, local_epoch(today, 6, 50), false, 3)
+        .plan_journeys(
+            from.place,
+            to.place,
+            local_epoch(today, 6, 50),
+            false,
+            3,
+            egtrans_core::planner::PlanNetwork::All,
+        )
         .unwrap();
     assert!(!got.is_empty());
     assert_eq!(got[0].legs.len(), 3);
+}
+
+#[test]
+fn planner_networks_come_from_the_catalog() {
+    use egtrans_core::planner::{PlanNetwork, planner_feeds};
+    assert_eq!(
+        planner_feeds(PlanNetwork::Cercanias),
+        vec!["renfe-cercanias"]
+    );
+    let metro = planner_feeds(PlanNetwork::Metro);
+    for id in [
+        "crtm-metro",
+        "crtm-metro-ligero",
+        "fgv-metrovalencia",
+        "metro-bilbao",
+        "metro-malaga",
+        "metro-sevilla",
+        "metro-granada",
+        "fgc",
+    ] {
+        assert!(metro.contains(&id), "falta {id} en {metro:?}");
+    }
+    assert!(!metro.contains(&"renfe-cercanias"));
+    let all = planner_feeds(PlanNetwork::All);
+    assert_eq!(all.len(), metro.len() + 1);
+    for id in ["renfe-ld", "ouigo", "emt-madrid", "crtm-interurbanos"] {
+        assert!(!all.contains(&id), "{id} no es Cercanías ni metro");
+    }
+}
+
+#[test]
+fn metro_only_avoids_cercanias() {
+    use egtrans_core::planner::PlanNetwork;
+    let (_d, conn) = madrid();
+    let from = planner::search_places(&conn, "guadalajara", 5)
+        .unwrap()
+        .remove(0);
+    let to = planner::search_places(&conn, "pacifico", 5)
+        .unwrap()
+        .remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &from.place,
+        &to.place,
+        at(6, 50),
+        false,
+        5,
+        PlanNetwork::Metro,
+    );
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if msg == "«Guadalajara» no tiene estación de metro"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn cercanias_only_uses_only_cercanias() {
+    use egtrans_core::planner::PlanNetwork;
+    let (_d, conn) = madrid();
+    let from = planner::search_places(&conn, "guadalajara", 5)
+        .unwrap()
+        .remove(0);
+    let to = planner::search_places(&conn, "pacifico", 5)
+        .unwrap()
+        .remove(0);
+    let got = planner::plan_with(
+        &conn,
+        &from.place,
+        &to.place,
+        at(6, 50),
+        false,
+        5,
+        PlanNetwork::Cercanias,
+    );
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if msg == "«Pacífico» no tiene estación de Cercanías"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn frequencies_with_absurd_headways_are_ignored_on_import() {
+    let freq = "trip_id,start_time,end_time,headway_secs\nM1,08:00:00,09:00:00,1\nM1,10:00:00,09:00:00,300\nM1,11:00:00,12:00:00,99999\n";
+    let (_d, conn) = setup(&[("crtm-metro", metro_with("", &[("frequencies.txt", freq)]))]);
+    let n: i64 = conn
+        .query_row("SELECT count(*) FROM frequencies", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(n, 0);
+}
+
+#[test]
+fn an_absurd_time_is_a_data_error() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    for t in [i64::MAX, i64::MIN, -1] {
+        let got = planner::plan(
+            &conn,
+            &place("fgv-metrovalencia", "P"),
+            &place("fgv-metrovalencia", "C"),
+            t,
+            false,
+            5,
+        );
+        assert!(
+            matches!(&got, Err(CoreError::Data { msg }) if msg == "Esa hora no es válida"),
+            "{t}: {got:?}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_station_does_not_show_its_internal_code() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "P"),
+        &place("fgv-metrovalencia", "par_9_9"),
+        at(8, 0),
+        false,
+        5,
+    );
+    assert!(
+        matches!(&got, Err(CoreError::NotFound { msg }) if !msg.contains("par_9_9") && msg.contains("búscala de nuevo")),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn every_end_needs_timetables_for_that_day() {
+    // Metro cubre el 11/12 al 14/12; Cercanías se marca como caducada.
+    let (_d, conn) = madrid();
+    conn.execute(
+        "UPDATE feeds SET window_start = 20261101, window_end = 20261105 WHERE feed = 'renfe-cercanias'",
+        [],
+    )
+    .unwrap();
+    let from = planner::search_places(&conn, "guadalajara", 5)
+        .unwrap()
+        .remove(0);
+    let to = planner::search_places(&conn, "pacifico", 5)
+        .unwrap()
+        .remove(0);
+    let got = planner::plan(&conn, &from.place, &to.place, at(6, 50), false, 5);
+    assert!(
+        matches!(&got, Err(CoreError::Data { msg }) if msg == "Descarga horarios para ese día en Datos"),
+        "{got:?}"
+    );
+}
+
+#[test]
+fn just_after_midnight_the_previous_service_day_counts() {
+    let (_d, conn) = setup(&[("fgv-metrovalencia", valencia(&line7()))]);
+    let end: i64 = conn
+        .query_row("SELECT window_end FROM feeds", [], |r| r.get(0))
+        .unwrap();
+    let last = egtrans_core::timeutil::int_to_date(end).unwrap();
+    let next = egtrans_core::timeutil::add_days(last, 1);
+    let got = planner::plan(
+        &conn,
+        &place("fgv-metrovalencia", "P"),
+        &place("fgv-metrovalencia", "C"),
+        local_epoch(next, 0, 5),
+        false,
+        5,
+    );
+    assert!(!matches!(&got, Err(CoreError::Data { .. })), "{got:?}");
 }

@@ -1,4 +1,4 @@
-//! Metro de Valencia (FGV) y Metro de Barcelona (TMB).
+//! Metro de Valencia (FGV), FGC y filtro de líneas por tipo.
 
 use std::io::{Cursor, Write};
 
@@ -22,12 +22,12 @@ fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
 const CAL: &str = "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n\
                    S,1,1,1,1,1,1,1,20260101,20271231\n";
 
-/// Como el GTFS de TMB: metro y autobuses en el mismo fichero.
-fn tmb() -> Vec<u8> {
+/// Metro y autobuses en el mismo fichero (como algunos GTFS de Barcelona).
+fn metro_and_buses() -> Vec<u8> {
     zip_of(&[
         (
             "agency.txt",
-            "agency_id,agency_name,agency_url,agency_timezone\nTMB,TMB,https://tmb.cat,Europe/Madrid\n",
+            "agency_id,agency_name,agency_url,agency_timezone\nOP,Operador,https://example.org,Europe/Madrid\n",
         ),
         (
             "stops.txt",
@@ -42,8 +42,8 @@ fn tmb() -> Vec<u8> {
         (
             "routes.txt",
             "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n\
-             L1,TMB,L1,Hospital de Bellvitge - Fondo,1,CE1126\n\
-             V15,TMB,V15,Barceloneta - Ronda del General Mitre,3,F4A000\n",
+             L1,OP,L1,Hospital de Bellvitge - Fondo,1,CE1126\n\
+             V15,OP,V15,Barceloneta - Ronda del General Mitre,3,F4A000\n",
         ),
         (
             "trips.txt",
@@ -64,36 +64,33 @@ fn tmb() -> Vec<u8> {
 }
 
 #[test]
-fn catalog_has_valencia_and_barcelona_metros() {
+fn catalog_has_valencia_metro_and_fgc() {
     let v = catalog::find("fgv-metrovalencia").expect("Metrovalencia");
     assert_eq!(v.mode, TransportMode::Metro);
     assert_eq!(v.realtime, RealtimeKind::Metrovalencia);
-    assert!(!v.requires_nap_key && !v.requires_tmb_key);
+    assert!(!v.requires_nap_key);
     assert_eq!(
         v.url,
         "https://www.metrovalencia.es/google_transit_feed/google_transit.zip"
     );
     assert!(v.route_types.is_empty());
 
-    let b = catalog::find("tmb-metro").expect("Metro de Barcelona");
-    assert_eq!(b.mode, TransportMode::Metro);
-    assert_eq!(b.realtime, RealtimeKind::Tmb);
-    assert!(b.requires_tmb_key && !b.requires_nap_key);
-    assert!(b.route_types.contains(&1) && !b.route_types.contains(&3));
-    // La URL real lleva las claves: el catálogo solo da la base.
-    assert_eq!(b.url, "https://api.tmb.cat/v1/static/datasets/gtfs.zip");
-    assert!(b.info().requires_tmb_key);
+    let f = catalog::find("fgc").expect("FGC");
+    assert_eq!(f.mode, TransportMode::Metro);
+    assert!(!f.requires_nap_key);
+    // Metro y trenes; ni cremalleras (7) ni autobuses (3).
+    assert_eq!(f.route_types, &[1, 2]);
 }
 
 #[test]
-fn only_metro_lines_and_their_stops_are_imported_from_tmb() {
+fn only_metro_lines_and_their_stops_are_imported_with_a_filter() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.sqlite")).unwrap();
     let quiet = |_: &str, _: u64, _: u64| {};
     import::import_zip_filtered(
         &mut conn,
-        "tmb-metro",
-        Cursor::new(tmb()),
+        "fgc",
+        Cursor::new(metro_and_buses()),
         Date::new(2026, 12, 11).unwrap(),
         3,
         &quiet,
@@ -119,7 +116,7 @@ fn only_metro_lines_and_their_stops_are_imported_from_tmb() {
         ids("SELECT stop_id FROM stops ORDER BY 1"),
         vec!["1.126", "1.127", "E.1", "P.1"]
     );
-    let ls = lines::lines(&conn, "tmb-metro").unwrap();
+    let ls = lines::lines(&conn, "fgc").unwrap();
     assert_eq!(ls.len(), 1);
     assert_eq!(ls[0].short_name, "L1");
 }
@@ -131,8 +128,8 @@ fn a_filter_that_keeps_no_line_fails_instead_of_installing_an_empty_network() {
     let quiet = |_: &str, _: u64, _: u64| {};
     let res = import::import_zip_filtered(
         &mut conn,
-        "tmb-metro",
-        Cursor::new(tmb()),
+        "fgc",
+        Cursor::new(metro_and_buses()),
         Date::new(2026, 12, 11).unwrap(),
         3,
         &quiet,
@@ -150,23 +147,14 @@ fn a_filter_that_keeps_no_line_fails_instead_of_installing_an_empty_network() {
 }
 
 #[test]
-fn tmb_accepts_extended_metro_route_types() {
-    let def = catalog::find("tmb-metro").unwrap();
-    for t in [1, 400, 401, 402] {
-        assert!(def.route_types.contains(&t), "{t}");
-    }
-    assert!(!def.route_types.contains(&3));
-}
-
-#[test]
 fn without_a_filter_every_line_is_imported() {
     let dir = tempfile::tempdir().unwrap();
     let mut conn = db::open(&dir.path().join("t.sqlite")).unwrap();
     let quiet = |_: &str, _: u64, _: u64| {};
     import::import_zip(
         &mut conn,
-        "tmb-metro",
-        Cursor::new(tmb()),
+        "fgc",
+        Cursor::new(metro_and_buses()),
         Date::new(2026, 12, 11).unwrap(),
         3,
         &quiet,
@@ -179,39 +167,21 @@ fn without_a_filter_every_line_is_imported() {
 }
 
 #[test]
-fn live_arrivals_need_tmb_keys_and_a_supported_feed() {
-    use egtrans_core::{CoreError, EgTrans, TmbCredentials};
+fn live_arrivals_need_a_supported_feed() {
+    use egtrans_core::{CoreError, EgTrans};
     let dir = tempfile::tempdir().unwrap();
     let engine = EgTrans::new(dir.path().to_string_lossy().into_owned()).unwrap();
-    // Barcelona sin claves: se piden, sin tocar la red.
-    let err = engine
-        .live_arrivals("tmb-metro".into(), "1.126".into(), false, None)
-        .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "{err:?}");
-    let bad = TmbCredentials {
-        app_id: "a&b".into(),
-        app_key: "k".into(),
-    };
-    let err = engine
-        .live_arrivals("tmb-metro".into(), "1.126".into(), false, Some(bad))
-        .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "{err:?}");
     // Un feed sin tiempo real, o una estación de Valencia con un código raro.
-    for (feed, stop) in [("renfe-ld", "17000"), ("fgv-metrovalencia", "../24")] {
+    for (feed, stop) in [
+        ("renfe-ld", "17000"),
+        ("metro-bilbao", "1"),
+        ("fgv-metrovalencia", "../24"),
+    ] {
         let err = engine
-            .live_arrivals(feed.into(), stop.into(), false, None)
+            .live_arrivals(feed.into(), stop.into(), false)
             .unwrap_err();
         assert!(matches!(err, CoreError::Data { .. }), "{feed}: {err:?}");
     }
-    // Sincronizar TMB sin claves tampoco descarga nada.
-    struct Quiet;
-    impl egtrans_core::SyncListener for Quiet {
-        fn on_progress(&self, _: String, _: u64, _: u64) {}
-    }
-    let err = engine
-        .sync_feed("tmb-metro".into(), None, None, 3, Box::new(Quiet))
-        .unwrap_err();
-    assert!(matches!(err, CoreError::Auth { .. }), "{err:?}");
 }
 
 /// Como el GTFS de Metrovalencia: una ruta por variante y el tranvía en el mismo feed.
