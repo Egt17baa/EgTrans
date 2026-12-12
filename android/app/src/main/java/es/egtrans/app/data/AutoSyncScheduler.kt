@@ -24,6 +24,7 @@ object AutoSyncScheduler {
     const val PERIODIC = "actualizar-horarios"
     const val NOW = "descarga-horarios"
     const val FEEDS = "descarga-red"
+    const val CONTINUE = "continuar-horarios"
 
     private val startupChecked = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -36,7 +37,10 @@ object AutoSyncScheduler {
     /** Trabajo diario, solo con wifi y batería suficiente. */
     fun schedulePeriodic(context: Context) {
         val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).setRequiresBatteryNotLow(true).build())
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
+                    .setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build(),
+            )
             .build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
@@ -46,16 +50,27 @@ object AutoSyncScheduler {
             cancelUniqueWork(PERIODIC)
             cancelUniqueWork(NOW)
             cancelUniqueWork(FEEDS)
+            cancelUniqueWork(CONTINUE)
         }
     }
 
     /** Descarga ahora lo que diga el plan. [wifiOnly] espera a una red sin medir. */
     fun runNow(context: Context, wifiOnly: Boolean) {
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).build())
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, request)
+        WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, planned(wifiOnly))
     }
+
+    /** Sigue con las redes que un trabajo no pudo bajar a tiempo (detrás del que haya en curso). */
+    fun continueLater(context: Context, wifiOnly: Boolean) {
+        WorkManager.getInstance(context).enqueueUniqueWork(CONTINUE, ExistingWorkPolicy.APPEND_OR_REPLACE, planned(wifiOnly))
+    }
+
+    /** Trabajo que baja lo que diga el plan, sin batería ni espacio bajos. */
+    private fun planned(wifiOnly: Boolean) = OneTimeWorkRequestBuilder<SyncWorker>()
+        .setConstraints(
+            Constraints.Builder().setRequiredNetworkType(network(wifiOnly))
+                .setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build(),
+        )
+        .build()
 
     /**
      * Descarga unas redes concretas: el Metro de Barcelona al comprobar las claves o las que
@@ -63,7 +78,7 @@ object AutoSyncScheduler {
      */
     fun download(context: Context, feeds: List<String>, wifiOnly: Boolean) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).build())
+            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).setRequiresStorageNotLow(true).build())
             .setInputData(workDataOf(SyncWorker.FEEDS to feeds.toTypedArray()))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(FEEDS, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
@@ -76,7 +91,8 @@ object AutoSyncScheduler {
             wm.getWorkInfosForUniqueWorkFlow(NOW),
             wm.getWorkInfosForUniqueWorkFlow(FEEDS),
             wm.getWorkInfosForUniqueWorkFlow(PERIODIC),
-        ) { a, b, c -> (a + b + c).firstOrNull { it.state == WorkInfo.State.RUNNING } }
+            wm.getWorkInfosForUniqueWorkFlow(CONTINUE),
+        ) { a, b, c, d -> (a + b + c + d).firstOrNull { it.state == WorkInfo.State.RUNNING } }
     }
 
     private fun network(wifiOnly: Boolean) = if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED

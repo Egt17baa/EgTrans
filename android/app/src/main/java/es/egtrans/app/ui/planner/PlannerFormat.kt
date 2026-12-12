@@ -62,12 +62,16 @@ object PlannerFormat {
         PlanNetwork.BUS -> "Autobuses"
     }
 
+    /** Red al abrir el planificador: «Autobuses» si solo hay autobuses descargados. */
+    fun defaultNetwork(installed: Set<String>, trainFeeds: Set<String>, busFeeds: Set<String>): PlanNetwork =
+        if (installed.none { it in trainFeeds } && installed.any { it in busFeeds }) PlanNetwork.BUS else PlanNetwork.ALL
+
     /** Explicación corta bajo el selector. */
     fun networkHint(n: PlanNetwork): String = when (n) {
         PlanNetwork.ALL -> "Cercanías y metros, combinados."
         PlanNetwork.CERCANIAS -> "Cualquier núcleo de Cercanías."
         PlanNetwork.METRO -> "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC."
-        PlanNetwork.BUS -> "Cualquier autobús: EMT Madrid, interurbanos y urbanos de Madrid, EMT València e interurbanos de la Comunitat Valenciana."
+        PlanNetwork.BUS -> "Autobuses de Madrid y de la Comunitat Valenciana."
     }
 
     /** Aviso cuando no hay ninguna parada de la red elegida cerca. */

@@ -1,6 +1,8 @@
 package es.egtrans.app.data
 
 import android.content.Context
+import android.os.StatFs
+import android.os.SystemClock
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
@@ -21,8 +23,23 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
         var failed = 0
         var failedByNetwork = 0
-        feeds.forEachIndexed { i, id ->
+        val noSpace = mutableSetOf<String>()
+        val start = SystemClock.elapsedRealtime()
+        for ((i, id) in feeds.withIndex()) {
+            if (isStopped) break
+            // Android para el trabajo a los 10 minutos: lo que falta sigue en otro trabajo.
+            if (shouldPause(SystemClock.elapsedRealtime() - start, feeds.size - i)) {
+                val wifi = AutoSyncScheduler.isUnmetered(applicationContext)
+                if (explicit != null) AutoSyncScheduler.download(applicationContext, feeds.drop(i), wifiOnly = wifi)
+                else AutoSyncScheduler.continueLater(applicationContext, wifiOnly = wifi)
+                break
+            }
             setProgress(workDataOf(DONE to i, TOTAL to feeds.size))
+            val size = input.feeds.firstOrNull { it.id == id }?.sizeMb ?: 0
+            if (!fitsInStorage(StatFs(applicationContext.filesDir.path).availableBytes / (1L shl 20), size)) {
+                noSpace += id
+                continue
+            }
             try {
                 // Se vuelve a mirar dentro del cerrojo: otro trabajo puede haberla bajado ya, el
                 // usuario puede haberla borrado o haberse quedado sin wifi.
@@ -36,6 +53,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             }
         }
         setProgress(workDataOf(DONE to feeds.size, TOTAL to feeds.size))
+        app.settings.setNoSpace(noSpace)
         // La descarga inicial se da por hecha cuando ya no falta ninguna de sus redes.
         if (initial && failed == 0 && initialComplete(now())) app.settings.setAutoInitialDone()
         return if (shouldRetry(feeds.size, failed, failedByNetwork, runAttemptCount)) Result.retry() else Result.success()

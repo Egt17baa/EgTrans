@@ -166,9 +166,10 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
                         Text("Actualizar horarios automáticamente", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "La primera vez se descargan los trenes y metros (unos 25 MB). Con wifi se descargan y se " +
-                                "mantienen al día todas las redes, también los autobuses, salvo las que piden la clave del NAP " +
-                                "(esas, con «Actualizar»). Al actualizar se borran los horarios anteriores para no llenar el móvil. " +
+                            "Con wifi se descargan y se mantienen al día todas las redes, también los autobuses (en total, " +
+                                "unos 180 MB de descarga), salvo las que piden la clave del NAP (esas, con «Actualizar»). " +
+                                "Con datos móviles solo se bajan los trenes y metros, y antes se pregunta. " +
+                                "Si falta espacio en el móvil, se espera a que lo haya. Al actualizar se borran los horarios anteriores para no llenar el móvil. " +
                                 "Las redes que borres no se vuelven a descargar solas.",
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -389,14 +390,17 @@ private fun AboutCard(onOpen: (String) -> Unit, onOpenLicenses: () -> Unit) {
             Text("Acerca de EgTrans", style = MaterialTheme.typography.titleSmall)
             Text("Versión ${BuildConfig.VERSION_NAME} · núcleo ${coreVersion()}", style = MaterialTheme.typography.bodySmall)
             Text(
-                "Software libre bajo licencia MIT o Apache-2.0, a tu elección. App independiente: no está afiliada a Renfe, " +
-                    "ADIF, CRTM, Metro de Madrid, EMT ni a ningún operador. Los datos pueden contener errores o retrasos; " +
+                "Software libre bajo licencia MIT o Apache-2.0, a tu elección. App independiente: no está afiliada ni " +
+                    "patrocinada por Renfe, ADIF, CRTM, Metro de Madrid, EMT, el Ajuntament de València, la Generalitat " +
+                    "Valenciana ni ningún otro operador o administración. Los datos pueden contener errores o retrasos; " +
                     "consulta siempre la información oficial.",
                 style = MaterialTheme.typography.bodySmall,
             )
             Text(
                 "Datos de transporte: Origen de los datos: Renfe Operadora · Powered by CRTM · Powered by EMT de Madrid · " +
-                    "Powered by MITRAMS. Datos explotados (procesados) por EgTrans a partir de los originales.\n" +
+                    "Powered by MITRAMS · Fuente de los datos: Ajuntament de València – Dades Obertes · Generalitat " +
+                    "Valenciana – Dades Obertes (CC BY 4.0). Datos explotados (procesados) y modificados por EgTrans a " +
+                    "partir de los originales.\n" +
                     "Mapas: © OpenMapTiles · Data from OpenStreetMap (ODbL) · teselas de OpenFreeMap · motor MapLibre.",
                 style = MaterialTheme.typography.bodySmall,
             )

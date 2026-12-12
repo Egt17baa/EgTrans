@@ -27,8 +27,11 @@ servicios que la descarga manual, sin enviar nada más:
 - La primera vez descarga los trenes y metros. Con wifi, sin preguntar; con
   datos móviles, solo si pulsas «Ahora» en el aviso que dice cuántos MB son
   (si eliges «Solo con wifi», espera al wifi).
-- Después, una vez al día y solo con wifi, actualiza los horarios a punto de
-  caducar.
+- Después, una vez al día y solo con wifi (cualquier red sin límite de datos),
+  actualiza los horarios a punto de caducar: trenes, metros, autobuses de
+  Madrid, autobuses de la EMT de València e interurbanos de la Comunitat
+  Valenciana. La actualización diaria espera además a que la batería y el
+  espacio libre del móvil no estén bajos.
 - El botón «Actualizar ahora» descarga, con la conexión que tengas, solo las
   redes que el aviso dice que caducan.
 - Con wifi se descargan y se mantienen al día solas todas las redes que no
@@ -58,6 +61,11 @@ visita web:
   pantalla. Recibe el código de esa parada. Se puede desactivar.
 - EMT Madrid (`openapi.emtmadrid.es`): llegadas, solo si configuras tu cuenta.
 - FGV (`www.metrovalencia.es`): horarios de Metrovalencia, si los descargas.
+- Ajuntament de València (`opendata.vlci.valencia.es`): horarios de los
+  autobuses de la EMT de València (unos 16 MB).
+- Generalitat Valenciana (`dadesobertes.gva.es`): horarios de los autobuses
+  interurbanos de la Comunitat Valenciana (unos 17 MB; publica los 10 días
+  siguientes y se actualiza con frecuencia).
 - Ajuntament de València (`geoportal.valencia.es`): próximas salidas de la
   estación de Metrovalencia que tienes abierta, al abrirla y cada 30 segundos
   mientras está en pantalla. Recibe el código de esa estación.
@@ -87,7 +95,8 @@ hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
 ## Cambios de la versión 9
 
 - Nuevas fuentes: autobuses de la EMT de València (Ajuntament de València) e
-  interurbanos de la Comunitat Valenciana (Generalitat Valenciana).
+  interurbanos de la Comunitat Valenciana (Generalitat Valenciana): el móvil
+  se conecta a `opendata.vlci.valencia.es` y `dadesobertes.gva.es`.
 - Con wifi se descargan solas todas las redes que no piden la clave del NAP;
   las del NAP, solo cuando lo pides.
 

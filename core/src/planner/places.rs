@@ -83,7 +83,7 @@ pub fn search_places_in(
         let mut group = vec![c.clone()];
         for other in neighbours(conn, &c, &all)? {
             if (other.feed != c.feed || other.stop_id != c.stop_id)
-                && same_place(&c.norm, &other.norm)
+                && same_place(&c, &other)
                 && !used.contains(&(other.feed.clone(), other.stop_id.clone()))
                 && !group
                     .iter()
@@ -123,10 +123,20 @@ fn neighbours(conn: &Connection, s: &Station, feeds: &[&str]) -> Result<Vec<Stat
         .collect())
 }
 
+/// ¿Parada de un cruce de calles («Sol - Sevilla»)?
+fn is_crossing(name: &str) -> bool {
+    name.contains(" - ") || name.contains(" / ")
+}
+
 /// Mismo nombre, o todas las palabras de uno están en el otro («Atocha» y «Atocha Renfe»).
-fn same_place(a: &str, b: &str) -> bool {
+/// Un cruce («Sol - Sevilla») no se junta con una de sus calles sola («Sevilla»).
+fn same_place(x: &Station, y: &Station) -> bool {
+    let (a, b) = (x.norm.as_str(), y.norm.as_str());
     if a == b {
         return true;
+    }
+    if is_crossing(&x.name) != is_crossing(&y.name) {
+        return false;
     }
     let wa: Vec<&str> = a.split_whitespace().collect();
     let wb: Vec<&str> = b.split_whitespace().collect();
@@ -152,19 +162,29 @@ fn row_to_station(r: &rusqlite::Row<'_>) -> rusqlite::Result<Station> {
 /// Lugar del grupo; solo enseña las líneas de las redes `shown`.
 fn hit(conn: &Connection, group: &[Station], shown: &[&str]) -> Result<PlaceHit> {
     let first = &group[0];
-    let name = group
-        .iter()
-        .map(|g| g.name.as_str())
-        .min_by_key(|n| n.chars().count())
-        .unwrap_or(&first.name)
-        .to_string();
+    // El nombre sale de la parada buscada si es de las redes elegidas; si no, de la
+    // más corta de esas redes (no de un autobús cuando se busca en metro).
+    let in_shown = |g: &&Station| shown.contains(&g.feed.as_str());
+    let name = if in_shown(&first) {
+        first.name.clone()
+    } else {
+        group
+            .iter()
+            .filter(in_shown)
+            .map(|g| g.name.as_str())
+            .min_by_key(|n| n.chars().count())
+            .unwrap_or(&first.name)
+            .to_string()
+    };
     let mut lines: Vec<TransferLine> = vec![];
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut st = conn.prepare_cached(
-        "SELECT DISTINCT r.short_name, r.long_name, r.color, r.text_color FROM stops s
-         JOIN stop_routes sr ON sr.feed = s.feed AND sr.stop_id = s.stop_id
+        // `IN` con la parada y sus andenes usa el índice de `stop_routes`; un `OR`
+        // recorría todas las paradas de la red (lento con los autobuses).
+        "SELECT DISTINCT r.short_name, r.long_name, r.color, r.text_color FROM stop_routes sr
          JOIN routes r ON r.feed = sr.feed AND r.route_id = sr.route_id
-         WHERE s.feed = ?1 AND (s.stop_id = ?2 OR s.parent = ?2)",
+         WHERE sr.feed = ?1 AND sr.stop_id IN (
+             SELECT ?2 UNION ALL SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2)",
     )?;
     for g in group.iter().filter(|g| shown.contains(&g.feed.as_str())) {
         let rows = st.query_map(params![g.feed, g.stop_id], |r| {
@@ -224,20 +244,24 @@ pub fn resolve(conn: &Connection, place: &PlaceRef) -> Result<Vec<(String, Strin
         "SELECT stop_id FROM stops WHERE feed = ?1 AND parent = ?2 AND location_type = 0
          ORDER BY stop_id",
     )?;
+    let mut found = false;
     for p in &place.stops {
-        let lt: i64 = kind
-            .query_row(params![p.feed_id, p.stop_id], |r| r.get(0))
-            .map_err(|_| {
-                CoreError::not_found(
-                    "Una de las estaciones elegidas ya no está en los horarios descargados; búscala de nuevo",
-                )
-            })?;
+        // Una red del lugar puede haberse borrado o actualizado: se usa lo que queda.
+        let Ok(lt) = kind.query_row(params![p.feed_id, p.stop_id], |r| r.get::<_, i64>(0)) else {
+            continue;
+        };
+        found = true;
         if lt == 0 {
             out.push((p.feed_id.clone(), p.stop_id.clone()));
         }
         for c in children.query_map(params![p.feed_id, p.stop_id], |r| r.get::<_, String>(0))? {
             out.push((p.feed_id.clone(), c?));
         }
+    }
+    if !found {
+        return Err(CoreError::not_found(
+            "Una de las estaciones elegidas ya no está en los horarios descargados; búscala de nuevo",
+        ));
     }
     out.sort();
     out.dedup();

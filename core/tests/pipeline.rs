@@ -333,3 +333,50 @@ fn an_interrupted_download_is_removed_on_start() {
     assert!(!leftover.exists());
     assert!(keep.exists());
 }
+
+/// Base de antes de la 0.8.1: sin `auto_vacuum`.
+fn legacy_db(dir: &std::path::Path) -> rusqlite::Connection {
+    let path = dir.join("viejo.sqlite");
+    let c = rusqlite::Connection::open(&path).unwrap();
+    c.execute_batch("PRAGMA auto_vacuum = NONE; CREATE TABLE x(a); DROP TABLE x;")
+        .unwrap();
+    drop(c);
+    db::open(&path).unwrap()
+}
+
+fn fill_and_empty(conn: &rusqlite::Connection) {
+    conn.execute_batch(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 120000)
+         INSERT INTO stops(feed, stop_id, name, norm, lat, lon, location_type)
+         SELECT 'grande', 'p' || i, printf('Parada %d %s', i, hex(randomblob(40))), 'parada', 40.0, -3.0, 0 FROM n;",
+    )
+    .unwrap();
+    db::compact(conn).unwrap();
+    db::delete_feed(conn, "grande").unwrap();
+}
+
+#[test]
+fn new_databases_free_space_without_copying_them() {
+    // Compactar copia la base entera en memoria en Android: las bases nuevas
+    // devuelven el espacio poco a poco, sin copia.
+    let dir = tempfile::tempdir().unwrap();
+    let conn = db::open(&dir.path().join("nueva.sqlite")).unwrap();
+    let mode: i64 = conn
+        .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(mode, 2, "auto_vacuum incremental");
+}
+
+#[test]
+fn a_big_old_database_is_not_copied_into_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let conn = legacy_db(dir.path());
+    fill_and_empty(&conn);
+    // Con un tope menor que la base, no se compacta, pero el WAL se vacía igual.
+    assert!(!db::compact_up_to(&conn, 1 << 20).unwrap());
+    let wal = dir.path().join("viejo.sqlite-wal");
+    let wal_len = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+    assert_eq!(wal_len, 0);
+    // Una base vieja pequeña sí se compacta.
+    assert!(db::compact_up_to(&conn, 1 << 30).unwrap());
+}

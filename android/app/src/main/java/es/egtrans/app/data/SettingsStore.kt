@@ -61,6 +61,7 @@ class SettingsStore(private val context: Context) {
         val autoSync = booleanPreferencesKey("auto_sync")
         val autoInitialDone = booleanPreferencesKey("auto_inicial_hecha")
         val deletedByUser = stringSetPreferencesKey("redes_borradas_a_mano")
+        val noSpace = stringSetPreferencesKey("redes_sin_espacio")
         val mobileDownloadOk = booleanPreferencesKey("descarga_datos_moviles")
         val wifiOnlyInitial = booleanPreferencesKey("descarga_inicial_solo_wifi")
 
@@ -103,6 +104,9 @@ class SettingsStore(private val context: Context) {
     /** Redes que el usuario borró a mano: no se vuelven a descargar solas. */
     val deletedByUser: Flow<Set<String>> = data.map { it[K.deletedByUser].orEmpty() }
 
+    /** Redes que la última descarga automática no bajó por falta de espacio. */
+    val noSpace: Flow<Set<String>> = data.map { it[K.noSpace].orEmpty() }
+
     /** El usuario aceptó la descarga inicial por datos móviles. */
     val mobileDownloadOk: Flow<Boolean> = data.map { it[K.mobileDownloadOk] ?: false }
 
@@ -122,6 +126,10 @@ class SettingsStore(private val context: Context) {
             it[K.mobileDownloadOk] = mobileOk
             it[K.wifiOnlyInitial] = !mobileOk
         }
+    }
+
+    suspend fun setNoSpace(feeds: Set<String>) {
+        context.dataStore.edit { it[K.noSpace] = feeds }
     }
 
     /** Borrada a mano (true) o descargada a mano (false). */

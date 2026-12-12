@@ -345,8 +345,10 @@ impl EgTrans {
         conn.execute_batch("BEGIN")?;
         crate::db::delete_feed(&conn, &feed_id)?;
         conn.execute_batch("COMMIT")?;
-        // Borrar una red libera su espacio en el disco del móvil.
-        let _ = crate::db::compact(&conn);
+        // Borrar una red libera su espacio en el disco del móvil. Se compacta con otra
+        // conexión, sin bloquear el resto de llamadas mientras tanto.
+        drop(conn);
+        self.compact();
         Ok(())
     }
 
@@ -659,6 +661,8 @@ impl EgTrans {
 }
 
 /// Borra las descargas que quedaron a medias (la app se cerró mientras bajaba una red).
+/// Supone un único `EgTrans` por directorio de datos (así lo usa la app): otro
+/// motor creado mientras uno descarga le borraría el archivo a medias.
 fn remove_leftover_downloads(dir: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;

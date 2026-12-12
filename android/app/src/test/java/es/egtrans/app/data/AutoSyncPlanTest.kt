@@ -73,9 +73,9 @@ class AutoSyncPlanTest {
         assertTrue(planAutoSync(input(initialDone = true, unmetered = false)).download.isEmpty())
     }
 
-    @Test fun actualizaLasQueCaducanEnDosDias() {
+    @Test fun actualizaLasQueCaducanManana() {
         val feeds = listOf(
-            feed("renfe-cercanias", installed = true, end = today.plusDays(2)),
+            feed("renfe-cercanias", installed = true, end = today.plusDays(1)),
             feed("crtm-metro", installed = true, end = today.plusDays(3)),
             feed("emt-madrid", installed = true, end = today.plusDays(1)),
             feed("fgv-metrovalencia"),
@@ -83,6 +83,9 @@ class AutoSyncPlanTest {
         val plan = planAutoSync(input(feeds, initialDone = true))
         // Primero las que caducan; después las que faltan.
         assertEquals(listOf("renfe-cercanias", "emt-madrid", "fgv-metrovalencia"), plan.download)
+        // Las que acaban pasado mañana esperan (se bajaron ayer).
+        val later = feeds.map { if (it.id == "renfe-cercanias") it.copy(windowEnd = today.plusDays(2)) else it }
+        assertFalse("renfe-cercanias" in planAutoSync(input(later, initialDone = true)).download)
         assertTrue(plan.expiringNotice.isEmpty())
         assertFalse(plan.markInitialDone)
     }
@@ -180,5 +183,50 @@ class AutoSyncPlanTest {
         assertFalse(shouldRetry(total = 3, failed = 3, failedByNetwork = 2, attempt = 0))
         assertFalse(shouldRetry(total = 3, failed = 2, failedByNetwork = 2, attempt = 0))
         assertFalse(shouldRetry(total = 0, failed = 0, failedByNetwork = 0, attempt = 0))
+    }
+
+    @Test fun unaRedRecienDescargadaNoSeVuelveABajarAlDiaSiguiente() {
+        // Descargada ayer con 3 días: sus horarios llegan hasta pasado mañana.
+        val feeds = catalog.map { it.copy(installed = true, windowEnd = today.plusDays(2)) }
+        val plan = planAutoSync(input(feeds, initialDone = true))
+        assertTrue(plan.download.toString(), plan.download.isEmpty())
+        // Un día después ya toca.
+        val later = catalog.map { it.copy(installed = true, windowEnd = today.plusDays(1)) }
+        assertEquals(
+            setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao", "emt-madrid", "crtm-interurbanos"),
+            planAutoSync(input(later, initialDone = true)).download.toSet(),
+        )
+    }
+
+    @Test fun lasRedesDelNapQueCaducanSeAvisanAunqueHayaWifi() {
+        val feeds = catalog.map {
+            when (it.id) {
+                "ouigo" -> it.copy(installed = true, windowEnd = today.plusDays(1), keyAvailable = true)
+                "metro-granada" -> it.copy(installed = true, windowEnd = today.plusDays(5), keyAvailable = true)
+                else -> it.copy(installed = true, windowEnd = today.plusDays(9))
+            }
+        }
+        for (wifi in listOf(true, false)) {
+            val plan = planAutoSync(input(feeds, initialDone = true, unmetered = wifi))
+            assertEquals(listOf("ouigo"), plan.expiringNotice)
+            assertTrue("ouigo" !in plan.download)
+        }
+        // Sin clave no se puede actualizar: no se avisa.
+        val noKey = feeds.map { if (it.id == "ouigo") it.copy(keyAvailable = false) else it }
+        assertTrue(planAutoSync(input(noKey, initialDone = true)).expiringNotice.isEmpty())
+    }
+
+    @Test fun soloSeDescargaSiCabeEnElMovil() {
+        // El zip, el texto descomprimido y la base de datos: unas 4 veces su tamaño, y un margen de 100 MB.
+        assertTrue(fitsInStorage(freeMb = 164, sizeMb = 16))
+        assertFalse(fitsInStorage(freeMb = 163, sizeMb = 16))
+        assertFalse(fitsInStorage(freeMb = 50, sizeMb = 0))
+    }
+
+    @Test fun unaDescargaLargaSeContinuaEnOtroTrabajoAntesDelLimiteDeAndroid() {
+        // Android para un trabajo en segundo plano a los 10 minutos.
+        assertFalse(shouldPause(elapsedMs = 6 * 60_000L, remaining = 3))
+        assertTrue(shouldPause(elapsedMs = 7 * 60_000L, remaining = 3))
+        assertFalse(shouldPause(elapsedMs = 9 * 60_000L, remaining = 0))
     }
 }

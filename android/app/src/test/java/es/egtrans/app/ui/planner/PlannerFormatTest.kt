@@ -55,7 +55,7 @@ class PlannerFormatTest {
         assertEquals("Cercanías y metros, combinados.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.ALL))
         assertEquals("Autobuses", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.BUS))
         assertEquals(
-            "Cualquier autobús: EMT Madrid, interurbanos y urbanos de Madrid, EMT València e interurbanos de la Comunitat Valenciana.",
+            "Autobuses de Madrid y de la Comunitat Valenciana.",
             PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.BUS),
         )
         // El orden del selector: Todo, Cercanías, Metro y Autobuses.
@@ -134,5 +134,14 @@ class PlannerFormatTest {
         assertEquals("Sol", PlannerFormat.prediction("so", hits)?.name)
         assertEquals(null, PlannerFormat.prediction("x", hits))
         assertEquals("Metro de Madrid · Cercanías", PlannerFormat.networksText(hits[1].place))
+    }
+
+    @Test fun conSoloAutobusesSeEligeAutobuses() {
+        val trains = setOf("renfe-cercanias", "crtm-metro")
+        val buses = setOf("emt-madrid", "emt-valencia")
+        val n = { installed: Set<String> -> PlannerFormat.defaultNetwork(installed, trains, buses) }
+        assertEquals(uniffi.egtrans_core.PlanNetwork.BUS, n(setOf("emt-valencia")))
+        assertEquals(uniffi.egtrans_core.PlanNetwork.ALL, n(setOf("emt-valencia", "crtm-metro")))
+        assertEquals(uniffi.egtrans_core.PlanNetwork.ALL, n(emptySet()))
     }
 }

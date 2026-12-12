@@ -38,12 +38,15 @@ data class AutoSyncPlan(
     val pendingInitial: List<String> = emptyList(),
 )
 
-/** Redes que se descargan solas la primera vez: trenes y metros (unos 25 MB). */
+/** Redes que se descargan primero, también con datos móviles si el usuario lo acepta: trenes y metros. */
 val INITIAL_FEEDS = setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia")
 
 
-/** Se actualizan las redes cuyos horarios acaban en 2 días o menos. */
-private const val REFRESH_DAYS = 2L
+/**
+ * Se actualizan las redes cuyos horarios acaban mañana o antes. Con los 3 días por
+ * defecto, cada red se baja cada 2 días y no todos los días.
+ */
+private const val REFRESH_DAYS = 1L
 
 /** Sin wifi, se avisa de las que acaban hoy o mañana. */
 private const val NOTICE_DAYS = 1L
@@ -54,23 +57,25 @@ fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
     if (!input.autoSync) return none
     // Las que piden la clave del NAP solo se descargan y actualizan a mano.
     val usable = input.feeds.filter { !it.requiresKey }
-    fun endsBy(days: Long) = usable.filter { f ->
+    fun ends(f: FeedState, days: Long) =
         f.installed && f.windowEnd != null && !f.windowEnd.isAfter(input.today.plusDays(days))
-    }.map { it.id }
+    fun endsBy(days: Long) = usable.filter { ends(it, days) }.map { it.id }
+    // Las del NAP no se actualizan solas: se avisa siempre de las que caducan (si hay clave).
+    val napExpiring = input.feeds.filter { it.requiresKey && it.keyAvailable && ends(it, NOTICE_DAYS) }.map { it.id }
 
     if (!input.initialDone) {
         val missing = missingInitial(input)
         if (!input.unmetered && !input.userConfirmedMobile) {
             return if (missing.isEmpty()) none.copy(markInitialDone = true)
-            else none.copy(askMobileConfirmation = true, expiringNotice = endsBy(NOTICE_DAYS), pendingInitial = missing)
+            else none.copy(askMobileConfirmation = true, expiringNotice = endsBy(NOTICE_DAYS) + napExpiring, pendingInitial = missing)
         }
         val refresh = if (input.unmetered) endsBy(REFRESH_DAYS) + missingAuto(input) else emptyList()
-        return none.copy(download = (missing + refresh).distinct(), markInitialDone = true)
+        return none.copy(download = (missing + refresh).distinct(), markInitialDone = true, expiringNotice = napExpiring)
     }
     return if (input.unmetered) {
-        none.copy(download = (endsBy(REFRESH_DAYS) + missingAuto(input)).distinct())
+        none.copy(download = (endsBy(REFRESH_DAYS) + missingAuto(input)).distinct(), expiringNotice = napExpiring)
     } else {
-        none.copy(expiringNotice = endsBy(NOTICE_DAYS))
+        none.copy(expiringNotice = endsBy(NOTICE_DAYS) + napExpiring)
     }
 }
 
@@ -99,6 +104,21 @@ fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean): Boolean {
     if (f.requiresKey && !f.keyAvailable) return false
     return !f.installed || f.windowEnd == null || !f.windowEnd.isAfter(input.today.plusDays(REFRESH_DAYS))
 }
+
+/** Margen libre que se deja siempre en el móvil, en MB. */
+private const val STORAGE_MARGIN_MB = 100L
+
+/**
+ * ¿Cabe una red de [sizeMb] con [freeMb] libres? Mientras se importa conviven el zip,
+ * lo descomprimido y la base de datos: unas 4 veces el tamaño, más un margen.
+ */
+fun fitsInStorage(freeMb: Long, sizeMb: Int): Boolean = freeMb >= 4L * sizeMb + STORAGE_MARGIN_MB
+
+/** Tiempo tras el cual un trabajo deja las redes que faltan a otro (Android lo para a los 10 min). */
+const val SYNC_BUDGET_MS = 7 * 60_000L
+
+/** ¿Hay que dejar las [remaining] redes que faltan para otro trabajo? */
+fun shouldPause(elapsedMs: Long, remaining: Int): Boolean = remaining > 0 && elapsedMs >= SYNC_BUDGET_MS
 
 /** MB aproximados de unas redes. */
 fun sizeMb(feeds: List<FeedState>, ids: Collection<String>): Int = feeds.filter { it.id in ids }.sumOf { it.sizeMb }
