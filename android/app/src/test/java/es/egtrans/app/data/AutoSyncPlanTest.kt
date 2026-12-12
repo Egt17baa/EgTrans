@@ -73,9 +73,9 @@ class AutoSyncPlanTest {
         assertTrue(planAutoSync(input(initialDone = true, unmetered = false)).download.isEmpty())
     }
 
-    @Test fun actualizaLasQueCaducanEnDosDias() {
+    @Test fun actualizaLasQueCaducanManana() {
         val feeds = listOf(
-            feed("renfe-cercanias", installed = true, end = today.plusDays(2)),
+            feed("renfe-cercanias", installed = true, end = today.plusDays(1)),
             feed("crtm-metro", installed = true, end = today.plusDays(3)),
             feed("emt-madrid", installed = true, end = today.plusDays(1)),
             feed("fgv-metrovalencia"),
@@ -83,6 +83,9 @@ class AutoSyncPlanTest {
         val plan = planAutoSync(input(feeds, initialDone = true))
         // Primero las que caducan; después las que faltan.
         assertEquals(listOf("renfe-cercanias", "emt-madrid", "fgv-metrovalencia"), plan.download)
+        // Las que acaban pasado mañana esperan (se bajaron ayer).
+        val later = feeds.map { if (it.id == "renfe-cercanias") it.copy(windowEnd = today.plusDays(2)) else it }
+        assertFalse("renfe-cercanias" in planAutoSync(input(later, initialDone = true)).download)
         assertTrue(plan.expiringNotice.isEmpty())
         assertFalse(plan.markInitialDone)
     }
