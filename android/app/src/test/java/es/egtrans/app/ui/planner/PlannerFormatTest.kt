@@ -54,4 +54,10 @@ class PlannerFormatTest {
         assertEquals("Cualquier núcleo de Cercanías.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
         assertEquals("Cercanías y metros, combinados.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.ALL))
     }
+
+    @Test fun alCambiarDeRedSeRecalculaTambienSiSeEstaCalculando() {
+        org.junit.Assert.assertTrue(replanOnNetworkChange(PlannerUiState(loading = true)))
+        org.junit.Assert.assertTrue(replanOnNetworkChange(PlannerUiState(error = "x")))
+        org.junit.Assert.assertFalse(replanOnNetworkChange(PlannerUiState()))
+    }
 }

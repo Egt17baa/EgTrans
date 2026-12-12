@@ -141,7 +141,8 @@ class PlannerViewModel(private val repo: Repository, private val settings: Setti
         val before = _state.value
         if (before.network == network) return
         _state.update { it.copy(network = network) }
-        if (before.journeys.isNotEmpty() || before.error != null) calculate()
+        // También si se está calculando: el cálculo viejo se cancela y no se enseña con la red nueva.
+        if (replanOnNetworkChange(before)) calculate()
     }
 
     /** La estación del planificador más cercana a una posición, como origen. */
@@ -211,3 +212,6 @@ fun plannerMessage(e: Throwable): String = when (e) {
     is CoreException.Data -> e.msg
     else -> e.userMessage()
 }
+
+/** Al cambiar de red se vuelve a calcular si había resultados, un error o un cálculo en marcha. */
+internal fun replanOnNetworkChange(s: PlannerUiState): Boolean = s.loading || s.journeys.isNotEmpty() || s.error != null

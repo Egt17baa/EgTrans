@@ -1,5 +1,8 @@
 package es.egtrans.app.ui.common
 
+import android.annotation.SuppressLint
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +69,8 @@ private fun points(ps: List<MapPoint>): FeatureCollection = FeatureCollection.fr
  * `fitTo` ajusta la cámara a esos puntos la primera vez.
  */
 @Composable
+// Ver keepGestures: el listener de toques no consume el evento.
+@SuppressLint("ClickableViewAccessibility")
 fun RailMap(
     points: List<MapPoint>,
     modifier: Modifier = Modifier,
@@ -78,7 +83,8 @@ fun RailMap(
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mapView = remember { MapView(context).apply { onCreate(null) } }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
-    var fitted by remember { mutableStateOf(false) }
+    // Se vuelve a encuadrar cuando cambia lo que hay que enseñar (p. ej. otra búsqueda).
+    var fitted by remember(fitTo) { mutableStateOf(false) }
     val click by rememberUpdatedState(onPointClick)
 
     DisposableEffect(lifecycle) {
@@ -101,7 +107,7 @@ fun RailMap(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.semantics { contentDescription = "Mapa" },
         factory = {
             mapView.getMapAsync { m ->
                 m.cameraPosition = CameraPosition.Builder().target(LatLng(40.2, -3.7)).zoom(5.0).build()
@@ -143,6 +149,19 @@ fun RailMap(
                     hit?.getStringProperty("id")?.let { click(it); true } ?: false
                 }
             }
+            // Dentro de una lista, el mapa se queda los gestos que empiezan en él
+            // (arrastrar, pellizcar) en vez de cedérselos al desplazamiento de la lista.
+            // El listener no consume el evento (devuelve false): MapView sigue recibiendo
+            // el toque y gestiona sus clics y su accesibilidad.
+            val keepGestures = android.view.View.OnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> v.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
+            mapView.setOnTouchListener(keepGestures)
             mapView
         },
     )
@@ -161,7 +180,7 @@ fun RailMap(
         style.getSourceAs<GeoJsonSource>(SRC_LINE)?.setGeoJson(line)
         if (!fitted && fitTo.isNotEmpty()) {
             fitted = true
-            if (fitTo.size == 1) {
+            if (singleSpot(fitTo)) {
                 m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(fitTo[0].first, fitTo[0].second), 13.0))
             } else {
                 val b = LatLngBounds.Builder().apply { fitTo.forEach { include(LatLng(it.first, it.second)) } }.build()

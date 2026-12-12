@@ -1,5 +1,9 @@
 package es.egtrans.app.ui.planner
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectableGroup
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -155,11 +159,12 @@ private fun SearchCard(s: PlannerUiState, vm: PlannerViewModel) {
 
     GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlanNetwork.entries.forEach { n ->
                     FilterChip(
                         selected = s.network == n,
                         onClick = { vm.setNetwork(n) },
+                        modifier = Modifier.semantics { role = Role.RadioButton },
                         label = { Text(PlannerFormat.networkLabel(n)) },
                     )
                 }

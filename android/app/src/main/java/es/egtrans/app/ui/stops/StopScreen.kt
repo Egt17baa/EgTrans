@@ -326,7 +326,6 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
     )
 }
 
-/** Atribución exigida por cada fuente de datos (ver DATA_SOURCES.md). */
 /** Enlace obligatorio de la atribución: el NAP exige enlazar al Ministerio; CC BY, a la licencia. */
 fun attributionLink(feedId: String): String? = when {
     feedId == "fgc" -> "https://creativecommons.org/licenses/by/4.0/deed.es"
@@ -335,6 +334,7 @@ fun attributionLink(feedId: String): String? = when {
     else -> "https://www.transportes.gob.es"
 }
 
+/** Atribución exigida por cada fuente de datos (ver DATA_SOURCES.md). */
 fun attributionFor(feedId: String): String = when {
     feedId.startsWith("renfe") -> "Origen de los datos: Renfe Operadora. Horarios procesados por EgTrans; puede haber diferencias con la información oficial."
     feedId == "emt-madrid" -> "Powered by EMT de Madrid y CRTM · datos explotados por EgTrans."

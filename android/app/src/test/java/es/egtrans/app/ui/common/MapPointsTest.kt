@@ -54,4 +54,15 @@ class MapPointsTest {
         assertEquals("f" to "1:2", stopOfPoint("stop:f:1:2"))
         assertEquals(null, stopOfPoint("vehicle"))
     }
+
+    @Test fun variosPuntosEnElMismoSitioSeCentranConZoomFijo() {
+        assertTrue(singleSpot(listOf(40.0 to -3.0, 40.0 to -3.0)))
+        assertEquals(false, singleSpot(listOf(40.0 to -3.0, 40.1 to -3.0)))
+    }
+
+    @Test fun conLetraGrandeLaBarraEnseñaSoloIconos() {
+        assertTrue(showTabLabels(1.0f))
+        assertTrue(showTabLabels(1.15f))
+        assertEquals(false, showTabLabels(1.3f))
+    }
 }

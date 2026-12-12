@@ -54,3 +54,9 @@ fun stopOfPoint(id: String): Pair<String, String>? {
     if (i <= 0 || i == rest.lastIndex) return null
     return rest.substring(0, i) to rest.substring(i + 1)
 }
+
+/** Todos los puntos en el mismo sitio: un recuadro de tamaño cero acercaría la cámara al máximo. */
+fun singleSpot(fitTo: List<Pair<Double, Double>>): Boolean = fitTo.distinct().size == 1
+
+/** Con letra grande, las cinco etiquetas no caben: la barra enseña solo iconos (con descripción para TalkBack). */
+fun showTabLabels(fontScale: Float): Boolean = fontScale <= 1.15f

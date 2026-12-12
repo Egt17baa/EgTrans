@@ -152,6 +152,7 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
             return@Column
         }
 
+        val points = remember(results) { stopsMap(results) }
         LazyColumn(Modifier.fillMaxSize()) {
             if (showFavorites(query, results.size, favorites.size)) {
                 item { SectionTitle("Favoritas") }
@@ -164,7 +165,6 @@ fun StopsScreen(repo: Repository, settings: SettingsStore, onOpenStop: (String, 
                 }
             }
             if (results.isNotEmpty()) item { SectionTitle(title ?: "") }
-            val points = stopsMap(results)
             if (points.isNotEmpty()) item(key = "mapa") {
                 RailMap(
                     points = points,

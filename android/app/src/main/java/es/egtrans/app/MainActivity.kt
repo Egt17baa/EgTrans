@@ -1,5 +1,7 @@
 package es.egtrans.app
 
+import es.egtrans.app.ui.common.showTabLabels
+import androidx.compose.ui.platform.LocalDensity
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -126,6 +128,7 @@ private fun AppRoot(app: EgTransApp) {
                 // Barra de pestañas flotante de cristal.
                 // Poco margen lateral: con cinco pestañas, «En directo» y «Planificador» caben en una línea.
                 GlassBox(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 10.dp)) {
+                val labels = showTabLabels(LocalDensity.current.fontScale)
                 NavigationBar(containerColor = Color.Transparent, tonalElevation = 0.dp, windowInsets = WindowInsets(0, 0, 0, 0)) {
                     tabs.forEach { t ->
                         NavigationBarItem(
@@ -137,8 +140,9 @@ private fun AppRoot(app: EgTransApp) {
                                     restoreState = true
                                 }
                             },
-                            icon = { Icon(t.icon, contentDescription = null) },
-                            label = {
+                            icon = { Icon(t.icon, contentDescription = if (labels) null else t.label) },
+                            alwaysShowLabel = labels,
+                            label = if (!labels) null else { {
                                 Text(
                                     t.label,
                                     style = MaterialTheme.typography.labelSmall,
@@ -146,7 +150,7 @@ private fun AppRoot(app: EgTransApp) {
                                     softWrap = false,
                                     overflow = TextOverflow.Visible,
                                 )
-                            },
+                            } },
                             colors = NavigationBarItemDefaults.colors(
                                 selectedIconColor = MaterialTheme.colorScheme.onSurface,
                                 selectedTextColor = MaterialTheme.colorScheme.primary,
