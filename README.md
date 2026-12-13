@@ -21,7 +21,9 @@ interurbanos**.
   (cualquier metro), con transbordos a pie y hasta 5 alternativas y el
   recorrido en el mapa. Se calcula en el móvil, sin conexión.
 - **Horarios siempre al día:** se descargan solos la primera vez y se
-  actualizan con wifi antes de caducar.
+  actualizan con wifi antes de caducar. Las descargas muestran su progreso en
+  una notificación, se pueden cancelar y continúan donde se quedaron si se
+  corta la conexión.
 - **Paradas cercanas** y **favoritas**.
 - **Sin servidor:** la app descarga los datos abiertos oficiales y los procesa
   en el móvil, así que los horarios funcionan sin conexión.
