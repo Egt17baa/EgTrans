@@ -52,6 +52,19 @@ fun minutesUntil(epoch: Long, now: Long = nowEpoch()): String {
     }
 }
 
+/**
+ * Abre un enlace en otra app sin cerrar EgTrans si no hay ninguna que pueda
+ * abrirlo (móvil sin navegador) o el sistema no lo permite.
+ */
+fun openSafely(open: () -> Unit): Boolean = try {
+    open()
+    true
+} catch (_: android.content.ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
+}
+
 fun parseColor(hex: String?, fallback: Color): Color = runCatching {
     val h = hex?.trim()?.removePrefix("#")?.takeIf { it.length == 6 } ?: return fallback
     Color(0xFF000000 or h.toLong(16))
