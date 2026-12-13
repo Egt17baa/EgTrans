@@ -12,7 +12,12 @@ data class FeedState(
     val keyAvailable: Boolean,
     /** Tamaño aproximado de la descarga, en MB. */
     val sizeMb: Int = 0,
+    /** La fuente publicó datos no válidos: no se vuelve a bajar sola antes de este día. */
+    val rejectedUntil: LocalDate? = null,
 )
+
+/** Días que se espera para volver a bajar sola una red cuya fuente publicó datos no válidos. */
+const val REJECT_COOLDOWN_DAYS = 3L
 
 data class AutoSyncInput(
     val today: LocalDate,
@@ -55,8 +60,9 @@ private const val NOTICE_DAYS = 1L
 fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
     val none = AutoSyncPlan(emptyList(), emptyList(), askMobileConfirmation = false, markInitialDone = false)
     if (!input.autoSync) return none
-    // Las que piden la clave del NAP solo se descargan y actualizan a mano.
-    val usable = input.feeds.filter { !it.requiresKey }
+    // Las que piden la clave del NAP solo se descargan y actualizan a mano, y las
+    // rechazadas esperan unos días.
+    val usable = input.feeds.filter { !it.requiresKey && !coolingDown(input, it) }
     fun ends(f: FeedState, days: Long) =
         f.installed && f.windowEnd != null && !f.windowEnd.isAfter(input.today.plusDays(days))
     fun endsBy(days: Long) = usable.filter { ends(it, days) }.map { it.id }
@@ -79,14 +85,19 @@ fun planAutoSync(input: AutoSyncInput): AutoSyncPlan {
     }
 }
 
+/** ¿La red se rechazó hace poco y aún no toca volver a bajarla sola? */
+private fun coolingDown(input: AutoSyncInput, f: FeedState): Boolean =
+    f.rejectedUntil != null && input.today.isBefore(f.rejectedUntil)
+
 /** Redes de la descarga inicial que aún no están (sin las borradas a mano ni las que piden una clave que no hay). */
 private fun missingInitial(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
-    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && f.id in INITIAL_FEEDS
+    (!f.requiresKey || f.keyAvailable) && !f.installed && f.id !in input.deletedByUser && f.id in INITIAL_FEEDS &&
+        !coolingDown(input, f)
 }.map { it.id }
 
 /** Redes sin clave del NAP que faltan (sin las borradas a mano): se bajan solas con wifi. */
 private fun missingAuto(input: AutoSyncInput): List<String> = input.feeds.filter { f ->
-    !f.requiresKey && !f.installed && f.id !in input.deletedByUser
+    !f.requiresKey && !f.installed && f.id !in input.deletedByUser && !coolingDown(input, f)
 }.map { it.id }
 
 /** La descarga inicial está completa cuando no falta ninguna de sus redes. */
@@ -95,9 +106,17 @@ fun initialComplete(input: AutoSyncInput): Boolean = missingInitial(input).isEmp
 /**
  * ¿Sigue haciendo falta descargar [id]? Se comprueba justo antes de descargar cada red,
  * dentro del cerrojo, por si otro trabajo ya la ha bajado o el usuario la ha borrado.
- * [explicit]: red pedida a propósito («Actualizar ahora»).
+ * [explicit]: red pedida a propósito («Actualizar ahora»). [manual]: el usuario ha pulsado
+ * «Descargar» o «Actualizar» en la tarjeta de la red: se baja siempre que exista y, si es
+ * del NAP, haya clave.
  */
-fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean): Boolean {
+fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean, manual: Boolean = false): Boolean {
+    if (manual) {
+        // Al pulsar «Descargar» se quita la marca de borrada: si sigue, se borró después.
+        if (id in input.deletedByUser) return false
+        val f = input.feeds.firstOrNull { it.id == id } ?: return false
+        return !f.requiresKey || f.keyAvailable
+    }
     if (!input.autoSync || id in input.deletedByUser) return false
     if (!explicit) return id in planAutoSync(input).download
     val f = input.feeds.firstOrNull { it.id == id } ?: return false
@@ -117,8 +136,12 @@ fun fitsInStorage(freeMb: Long, sizeMb: Int): Boolean = freeMb >= 4L * sizeMb + 
 /** Tiempo tras el cual un trabajo deja las redes que faltan a otro (Android lo para a los 10 min). */
 const val SYNC_BUDGET_MS = 7 * 60_000L
 
-/** ¿Hay que dejar las [remaining] redes que faltan para otro trabajo? */
-fun shouldPause(elapsedMs: Long, remaining: Int): Boolean = remaining > 0 && elapsedMs >= SYNC_BUDGET_MS
+/**
+ * ¿Hay que dejar las [remaining] redes que faltan para otro trabajo? En primer plano
+ * (con notificación) Android no para el trabajo a los 10 minutos.
+ */
+fun shouldPause(elapsedMs: Long, remaining: Int, foreground: Boolean = false): Boolean =
+    !foreground && remaining > 0 && elapsedMs >= SYNC_BUDGET_MS
 
 /** MB aproximados de unas redes. */
 fun sizeMb(feeds: List<FeedState>, ids: Collection<String>): Int = feeds.filter { it.id in ids }.sumOf { it.sizeMb }
@@ -131,6 +154,16 @@ fun windowEndDate(yyyymmdd: Long): LocalDate? = runCatching {
 /** Número de reintentos de una descarga automática que falló entera por la red. */
 const val MAX_SYNC_RETRIES = 5
 
-/** Se reintenta solo si fallaron todas las redes, todas por la red, y aún quedan intentos. */
-fun shouldRetry(total: Int, failed: Int, failedByNetwork: Int, attempt: Int): Boolean =
-    total > 0 && failed == total && failedByNetwork == failed && attempt < MAX_SYNC_RETRIES
+/**
+ * Se reintenta solo si fallaron todas las redes, todas por la red, y aún quedan intentos.
+ * Una descarga [manual] no: el usuario ve el error y decide si vuelve a intentarlo.
+ */
+fun shouldRetry(total: Int, failed: Int, failedByNetwork: Int, attempt: Int, manual: Boolean = false): Boolean =
+    !manual && total > 0 && failed == total && failedByNetwork == failed && attempt < MAX_SYNC_RETRIES
+
+/**
+ * Redes sin espacio tras un trabajo que ha comprobado [checked]: las suyas se sustituyen por
+ * lo que ha visto ([noSpace]); las demás se quedan como estaban.
+ */
+fun mergeNoSpace(previous: Set<String>, checked: Collection<String>, noSpace: Set<String>): Set<String> =
+    previous - checked.toSet() + noSpace

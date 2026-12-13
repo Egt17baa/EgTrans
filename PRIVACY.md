@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 12/12/2026 · Versión 9
+Fecha: 13/12/2026 · Versión 10
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -86,11 +86,29 @@ terceros que recojan datos.
 |---|---|
 | Internet (`INTERNET`) y estado de la red (`ACCESS_NETWORK_STATE`) | Descargar horarios, tiempo real y mapas, y saber si hay conexión. |
 | Ubicación aproximada o precisa (`ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`) | Solo si pulsas «Paradas cercanas» o «Estación cercana como origen»; Android te la pide en ese momento. |
-| Ejecutar en segundo plano al encender el móvil y mantenerlo despierto (`RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`) | Los declara WorkManager (AndroidX) para la actualización diaria de horarios: que siga programada tras reiniciar el móvil y que la descarga no se corte. Son permisos normales que Android concede sin preguntar. EgTrans no muestra notificaciones ni usa servicios en primer plano (se quita el permiso `FOREGROUND_SERVICE` que añade WorkManager). |
+| Ejecutar en segundo plano al encender el móvil y mantenerlo despierto (`RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`) | Los declara WorkManager (AndroidX) para la actualización diaria de horarios: que siga programada tras reiniciar el móvil y que la descarga no se corte. Son permisos normales que Android concede sin preguntar. |
+| Servicio en primer plano de sincronización de datos (`FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`) | Solo mientras se descargan los horarios que pides tú («Descargar», «Actualizar» o «Actualizar ahora»): así la descarga sigue aunque salgas de la app y la puedes cancelar desde la notificación. Las descargas automáticas no lo usan. Son permisos normales que Android concede sin preguntar. |
+| Notificaciones (`POST_NOTIFICATIONS`) | Solo para la notificación con el progreso de la descarga y el botón «Cancelar». Android te lo pregunta cuando descargas o actualizas una red a mano, mientras no lo hayas concedido. Si lo rechazas, la descarga se hace igual: no verás la notificación, aunque Android sí muestra la descarga en curso en su lista de apps activas. EgTrans no envía otras notificaciones. |
 | Estado del Wi-Fi (`ACCESS_WIFI_STATE`) | No lo usa el código de EgTrans: lo declara la biblioteca de mapas MapLibre, que lo incluye en todas las apps que la usan. Es un permiso normal que Android concede sin preguntar. |
 
 La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite
 hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
+
+## Cambios de la versión 10
+
+- Las descargas de horarios que pides tú muestran una notificación con su
+  progreso y un botón «Cancelar». Para ello, la app declara un servicio en
+  primer plano de sincronización de datos y pide permiso para mostrar
+  notificaciones (es opcional).
+- Para continuar una descarga cortada, la app guarda en el móvil el trozo ya
+  descargado y la dirección del fichero, con la fecha y la versión que dio la
+  fuente (sin claves ni credenciales). Pasado un día desde el primer intento
+  ya no se usa, y se borra la siguiente vez que se abre la app o se descarga
+  esa red. También se borra al terminar la descarga, al borrar la red o al
+  desinstalar la app.
+- No se envían datos nuevos a nadie más. Al continuar una descarga, la app
+  solo le dice a la misma fuente desde qué punto seguir y qué versión del
+  fichero tenía (el dato que esa fuente le dio antes).
 
 ## Cambios de la versión 9
 

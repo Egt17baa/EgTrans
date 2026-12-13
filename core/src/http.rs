@@ -111,6 +111,20 @@ impl Http {
         timeout: Duration,
         stall: Duration,
     ) -> Result<Response<Body>> {
+        self.call_with(url, method, headers, &[], timeout, stall)
+    }
+
+    /// Como [`Self::call`]; `public` son cabeceras sin secretos (un rango) que
+    /// se mandan también después de una redirección a otro sitio.
+    fn call_with(
+        &self,
+        url: &str,
+        method: Method<'_>,
+        headers: &[(&str, &str)],
+        public: &[(&str, &str)],
+        timeout: Duration,
+        stall: Duration,
+    ) -> Result<Response<Body>> {
         // Cada llamada fija su tiempo máximo (el del agente se sustituiría por
         // `None`, sin límite, si se dejara vacío), y las redirecciones comparten
         // el mismo plazo en lugar de empezar de cero en cada salto.
@@ -118,14 +132,14 @@ impl Http {
         let stall = Some(stall);
         let mut current: Uri = url
             .parse()
-            .map_err(|_| CoreError::data(format!("URL no válida: {url}")))?;
+            .map_err(|_| CoreError::data("dirección de la fuente de datos no válida"))?;
         self.check_scheme(&current)?;
         let mut send_headers = true;
         for _ in 0..=MAX_HOPS {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err(CoreError::Network {
-                    msg: "timeout: global".into(),
+                    msg: "la fuente de datos no responde".into(),
                 });
             }
             let timeout = Some(left);
@@ -140,7 +154,7 @@ impl Http {
                         .timeout_global(timeout)
                         .timeout_per_read(stall)
                         .build();
-                    for (k, v) in active {
+                    for (k, v) in active.iter().chain(public) {
                         req = req.header(*k, *v);
                     }
                     req.call()?
@@ -165,10 +179,8 @@ impl Http {
             }
             if matches!(method, Method::Post(_)) {
                 return Err(CoreError::Network {
-                    msg: format!(
-                        "el servidor redirigió una petición POST ({})",
-                        resp.status()
-                    ),
+                    msg: "la fuente de datos ha redirigido una petición que no se puede repetir"
+                        .into(),
                 });
             }
             let location = resp
@@ -176,7 +188,7 @@ impl Http {
                 .get("location")
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| CoreError::Network {
-                    msg: "redirección sin destino".into(),
+                    msg: "la fuente de datos redirige a una dirección no válida".into(),
                 })?;
             let next = resolve(&current, location)?;
             self.check_scheme(&next)?;
@@ -185,14 +197,14 @@ impl Http {
             current = next;
         }
         Err(CoreError::Network {
-            msg: "demasiadas redirecciones".into(),
+            msg: "la fuente de datos redirige demasiadas veces o a un sitio no válido".into(),
         })
     }
 
     fn check_scheme(&self, uri: &Uri) -> Result<()> {
         if self.https_only && uri.scheme_str() != Some("https") {
             return Err(CoreError::Network {
-                msg: format!("conexión no segura rechazada: {uri}"),
+                msg: "la fuente de datos pide una conexión no segura, y se ha rechazado".into(),
             });
         }
         Ok(())
@@ -222,41 +234,127 @@ impl Http {
             .map_err(CoreError::from)
     }
 
-    /// Descarga a fichero informando del progreso (bytes, total).
-    pub fn download(
+    /// Descarga a un fichero informando del progreso (bytes, total). Con
+    /// `resume`, pide solo lo que falta; si la fuente no lo admite, o responde
+    /// con un rango que no es el pedido, se descarga entero. `open` recibe desde
+    /// qué byte se escribe (0 o el pedido) y devuelve dónde escribir.
+    pub fn download<W: Write>(
         &self,
         url: &str,
         headers: &[(&str, &str)],
-        dest: &mut impl Write,
+        resume: Option<Resume<'_>>,
+        open: impl FnOnce(&Start) -> Result<W>,
         mut progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
     ) -> Result<u64> {
-        let mut resp = self.call(url, Method::Get, headers, DOWNLOAD_TIMEOUT, self.stall * 2)?;
-        let total = resp
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
+        let get = |public: &[(&str, &str)]| {
+            self.call_with(
+                url,
+                Method::Get,
+                headers,
+                public,
+                DOWNLOAD_TIMEOUT,
+                self.stall * 2,
+            )
+        };
+        // Sin compresión: el rango cuenta los bytes tal como llegan, y un zip
+        // no gana nada con gzip.
+        let plain = [("Accept-Encoding", "identity")];
+        let whole = || -> Result<Response<Body>> {
+            let resp = get(&plain)?;
+            if resp.status().as_u16() == 200 {
+                Ok(resp)
+            } else {
+                Err(CoreError::Network {
+                    msg: UNEXPECTED.into(),
+                })
+            }
+        };
+        let (mut resp, offset) = match resume.filter(|r| r.offset > 0) {
+            None => (whole()?, 0),
+            Some(r) => {
+                let range = format!("bytes={}-", r.offset);
+                let mut public = vec![plain[0], ("Range", range.as_str())];
+                if let Some(v) = r.validator {
+                    public.push(("If-Range", v));
+                }
+                match get(&public) {
+                    Ok(resp) if resp.status().as_u16() == 206 => {
+                        if content_range_start(&resp) == Some(r.offset) {
+                            (resp, r.offset)
+                        } else {
+                            drop(resp);
+                            (whole()?, 0)
+                        }
+                    }
+                    Ok(resp) if resp.status().as_u16() == 200 => (resp, 0),
+                    // Cualquier otra respuesta (un 304, por ejemplo) no es el
+                    // fichero: se deja lo descargado como está.
+                    Ok(_) => {
+                        return Err(CoreError::Network {
+                            msg: UNEXPECTED.into(),
+                        });
+                    }
+                    // El fichero ha cambiado de tamaño: se pide entero.
+                    Err(CoreError::Network { msg }) if msg.ends_with("(HTTP 416)") => (whole()?, 0),
+                    Err(e) => return Err(e),
+                }
+            }
+        };
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let length: u64 = header("content-length")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        let start = Start {
+            offset,
+            total: if length > 0 {
+                offset.saturating_add(length)
+            } else {
+                0
+            },
+            etag: header("etag").filter(|v| v.len() <= MAX_VALIDATOR),
+            last_modified: header("last-modified").filter(|v| v.len() <= MAX_VALIDATOR),
+        };
+        let mut dest = open(&start)?;
         let mut reader = resp
             .body_mut()
             .with_config()
-            .limit(2 * 1024 * 1024 * 1024)
+            .limit(MAX_DOWNLOAD.saturating_sub(offset))
             .reader();
         let mut buf = vec![0u8; 256 * 1024];
-        let mut done = 0u64;
+        let mut done = offset;
         loop {
+            if cancelled() {
+                // Cancelar gana a un fallo al guardar lo que quedaba en el búfer.
+                let _ = dest.flush();
+                return Err(CoreError::Cancelled);
+            }
             // Un corte o un límite de tiempo al leer es de red (se reintenta);
             // solo los fallos al escribir en el disco son de almacenamiento.
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    if cancelled() {
+                        let _ = dest.flush();
+                        return Err(CoreError::Cancelled);
+                    }
+                    dest.flush()?;
+                    return Err(CoreError::from_network_io(&e));
+                }
+            };
             if n == 0 {
                 break;
             }
             dest.write_all(&buf[..n])?;
             done += n as u64;
-            progress(done, total);
+            progress(done, start.total);
         }
+        dest.flush()?;
         Ok(done)
     }
 
@@ -302,6 +400,39 @@ impl Http {
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
+}
+
+/// Tamaño máximo de un feed descargado.
+/// Respuesta que no es ni el fichero entero ni el trozo pedido.
+const UNEXPECTED: &str = "la fuente de datos ha enviado una respuesta no válida";
+const MAX_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024;
+/// Largo máximo de un ETag o un Last-Modified que se guarda para continuar.
+const MAX_VALIDATOR: usize = 256;
+
+/// Descarga a medias que se quiere continuar.
+pub struct Resume<'a> {
+    /// Bytes que ya se tienen.
+    pub offset: u64,
+    /// ETag o Last-Modified de la primera respuesta, para `If-Range`.
+    pub validator: Option<&'a str>,
+}
+
+/// Cómo empieza una descarga.
+#[derive(Debug)]
+pub struct Start {
+    /// Byte desde el que se escribe: 0 o el pedido en [`Resume`].
+    pub offset: u64,
+    /// Tamaño total, si se conoce (0 si no).
+    pub total: u64,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// Primer byte de un `Content-Range: bytes a-b/c`.
+fn content_range_start(resp: &Response<Body>) -> Option<u64> {
+    let v = resp.headers().get("content-range")?.to_str().ok()?;
+    let range = v.trim().strip_prefix("bytes ")?;
+    range.split('-').next()?.trim().parse().ok()
 }
 
 /// CA en las que se confía: las del sistema si las hay; si no, en escritorio
@@ -352,7 +483,7 @@ fn same_origin(a: &Uri, b: &Uri) -> bool {
 /// Resuelve el destino de una redirección (absoluto o relativo) respecto a `base`.
 fn resolve(base: &Uri, location: &str) -> Result<Uri> {
     let bad = || CoreError::Network {
-        msg: format!("redirección no válida: {location}"),
+        msg: "la fuente de datos redirige a una dirección no válida".into(),
     };
     let scheme = base.scheme_str().ok_or_else(bad)?;
     let authority = base.authority().ok_or_else(bad)?.as_str();
@@ -420,6 +551,26 @@ mod tests {
             &uri("https://a.es/x"),
             &uri("https://a.es:8443/x")
         ));
+    }
+
+    #[test]
+    fn bad_urls_are_not_echoed() {
+        let http = Http::with_roots(Vec::new());
+        let err = http.get_string("ht tp://SECRETO", Duration::from_secs(1));
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
+        let err = resolve(&uri("https://a.es/x"), "https://SECRETO con espacios/");
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
+        let err = http.get_string("http://SECRETO/", Duration::from_secs(1));
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
     }
 
     #[test]
@@ -658,8 +809,10 @@ mod tests {
                     http.download(
                         &format!("http://127.0.0.1:{port}/x"),
                         &[],
-                        &mut out,
+                        None,
+                        |_| Ok(&mut out),
                         |_, _| {},
+                        || false,
                     ),
                     Err(CoreError::Network { .. })
                 )

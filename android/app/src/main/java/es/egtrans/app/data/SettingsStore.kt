@@ -62,6 +62,7 @@ class SettingsStore(private val context: Context) {
         val autoInitialDone = booleanPreferencesKey("auto_inicial_hecha")
         val deletedByUser = stringSetPreferencesKey("redes_borradas_a_mano")
         val noSpace = stringSetPreferencesKey("redes_sin_espacio")
+        val rejected = stringSetPreferencesKey("redes_rechazadas")
         val mobileDownloadOk = booleanPreferencesKey("descarga_datos_moviles")
         val wifiOnlyInitial = booleanPreferencesKey("descarga_inicial_solo_wifi")
 
@@ -106,6 +107,22 @@ class SettingsStore(private val context: Context) {
 
     /** Redes que la última descarga automática no bajó por falta de espacio. */
     val noSpace: Flow<Set<String>> = data.map { it[K.noSpace].orEmpty() }
+
+    /** Redes cuya fuente publicó datos no válidos, con el día (epoch) del rechazo. */
+    val rejected: Flow<Map<String, Long>> = data.map { p ->
+        p[K.rejected].orEmpty().mapNotNull { entry ->
+            val (id, day) = entry.split('=', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+            day.toLongOrNull()?.let { id to it }
+        }.toMap()
+    }
+
+    /** Rechazada hoy ([epochDay]) o, con null, ya no está rechazada. */
+    suspend fun setRejected(feedId: String, epochDay: Long?) {
+        context.dataStore.edit {
+            val rest = it[K.rejected].orEmpty().filterNot { e -> e.startsWith("$feedId=") }.toSet()
+            it[K.rejected] = if (epochDay == null) rest else rest + "$feedId=$epochDay"
+        }
+    }
 
     /** El usuario aceptó la descarga inicial por datos móviles. */
     val mobileDownloadOk: Flow<Boolean> = data.map { it[K.mobileDownloadOk] ?: false }

@@ -61,11 +61,20 @@ aplica estos cambios al importar los horarios (GTFS) y el tiempo real:
   se conservan los datos importados antes.
 - Del tiempo real se leen como mucho 1 000 elementos por lista y 200 000 por
   mensaje.
+- Se omiten también los horarios de paso con una hora o un orden no válidos y
+  las frecuencias no válidas. La tarjeta de cada red en «Datos» indica cuántas
+  filas se omitieron por estos motivos en la última importación.
+- No se importan los viajes de calendarios que no existen o que no circulan en
+  los días que se guardan, ni sus horarios.
 - Además, los nombres escritos solo en mayúsculas se muestran con mayúscula
   inicial, y de algunas redes solo se importan ciertos modos (ver más abajo).
+- Continuar una descarga cortada no altera los datos: si el fichero cambió
+  entre medias, se detecta al comprobar su integridad y se vuelve a descargar
+  entero.
 
 Con los datos que publican hoy las fuentes, estos límites no se activan: las
-nueve redes probadas el 13/12/2026 se importan igual que sin ellos. Son cambios
+12 redes probadas el 13/12/2026 se importan igual que sin ellos y sin filas
+omitidas. Son cambios
 técnicos que no alteran el sentido de la información. A efectos de CC BY 4.0 se
 indican como modificación (sección 3(a)(1)(B)). Se siguen citando la fuente y
 la fecha de actualización.

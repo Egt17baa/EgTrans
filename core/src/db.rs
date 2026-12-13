@@ -15,7 +15,8 @@ CREATE TABLE IF NOT EXISTS feeds(
     imported_at INTEGER NOT NULL,
     window_start INTEGER NOT NULL,
     window_end INTEGER NOT NULL,
-    approx_calendar INTEGER NOT NULL DEFAULT 0
+    approx_calendar INTEGER NOT NULL DEFAULT 0,
+    skipped_rows INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS stops(
     feed TEXT NOT NULL,
@@ -117,7 +118,21 @@ pub fn open(path: &Path) -> Result<Connection> {
     // El WAL no se queda grande aunque un vaciado no pueda terminar.
     conn.query_row("PRAGMA journal_size_limit = 8388608", [], |_| Ok(()))?;
     conn.execute_batch(SCHEMA)?;
+    add_missing_columns(&conn)?;
     Ok(conn)
+}
+
+/// Columnas añadidas después de crear la tabla en versiones anteriores.
+fn add_missing_columns(conn: &Connection) -> Result<()> {
+    let has: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM pragma_table_info('feeds') WHERE name = 'skipped_rows'",
+        [],
+        |r| r.get(0),
+    )?;
+    if !has {
+        conn.execute_batch("ALTER TABLE feeds ADD COLUMN skipped_rows INTEGER NOT NULL DEFAULT 0")?;
+    }
+    Ok(())
 }
 
 /// Tablas con datos de cada red.

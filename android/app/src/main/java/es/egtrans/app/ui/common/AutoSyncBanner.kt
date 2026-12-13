@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.egtrans.app.EgTransApp
 import es.egtrans.app.data.AutoSyncScheduler
+import es.egtrans.app.data.SyncStatus
 import es.egtrans.app.data.SyncWorker
 import es.egtrans.app.data.planAutoSync
 import es.egtrans.app.data.sizeMb
@@ -110,14 +111,22 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
         val total = work.progress.getInt(SyncWorker.TOTAL, 0)
         val done = work.progress.getInt(SyncWorker.DONE, 0)
         GlassCard(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    if (total > 0) "Descargando horarios… ${(done + 1).coerceAtMost(total)} de $total" else "Descargando horarios…",
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-                if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (total > 0) "Descargando horarios… ${(done + 1).coerceAtMost(total)} de $total" else "Descargando horarios…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    if (total > 0) LinearProgressIndicator(progress = { done.toFloat() / total }, modifier = Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        AutoSyncScheduler.cancelDownloads(context, autoSync = app.settings.autoSync.first())
+                        SyncStatus.clearAllPending()
+                    }
+                }) { Text("Cancelar") }
             }
         }
     } else if (noSpace.isNotEmpty()) {

@@ -706,6 +706,7 @@ fn engine_plans_with_the_public_api() {
                 path.to_string_lossy().into_owned(),
                 3,
                 Box::new(Quiet),
+                None,
             )
             .unwrap();
     }

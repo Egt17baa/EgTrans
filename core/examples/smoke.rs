@@ -27,7 +27,7 @@ fn main() {
     if let Some(zip) = args.get(3).filter(|s| !s.is_empty()) {
         let t = Instant::now();
         let s = engine
-            .import_feed_file(feed.clone(), zip.clone(), 2, Box::new(Print))
+            .import_feed_file(feed.clone(), zip.clone(), 2, Box::new(Print), None)
             .expect("import");
         eprintln!("\nimportado en {:?}: {s:?}", t.elapsed());
     }

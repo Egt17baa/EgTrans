@@ -7,8 +7,11 @@
     <!-- Solo para "Paradas cercanas"; se pide en el momento de usarlo. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <!-- WorkManager los declara, pero EgTrans no usa servicios en primer plano. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
+    <!-- Descargas de horarios en primer plano, con notificación de progreso y «Cancelar». -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Solo para esa notificación; se pide al descargar una red a mano y es opcional. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name=".EgTransApp"
@@ -28,6 +31,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Servicio de WorkManager para los trabajos en primer plano: solo sincroniza datos. -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+        <!-- «Cancelar» de la notificación de descargas: solo lo usa la propia app. -->
+        <receiver
+            android:name=".data.CancelDownloadsReceiver"
+            android:exported="false" />
         <!-- Receptor de diagnóstico de WorkManager (exportado, protegido por permiso de depuración): no hace falta. -->
         <receiver
             android:name="androidx.work.impl.diagnostics.DiagnosticsReceiver"

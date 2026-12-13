@@ -71,6 +71,18 @@ El wrapper fija también el SHA-256 de la distribución de Gradle
 - [ ] Contacto en `PRIVACY.md` y política publicada en una URL pública.
 - [ ] Formulario de seguridad de datos de Play: no se recogen datos; la
       ubicación se usa solo en el dispositivo.
+- [ ] Declaración de servicios en primer plano (Play Console, Política >
+      Contenido de la app), obligatoria desde la 0.9.0 por el tipo `dataSync`:
+      - Función: descargar los horarios de una red que pide el usuario
+        («Descargar», «Actualizar» o «Actualizar ahora»). Las descargas
+        automáticas no pasan a primer plano.
+      - Impacto si se aplaza o se corta: «El usuario pide descargar los
+        horarios de una red (20–300 MB). Si el sistema aplaza o corta la
+        descarga al salir de la app, el usuario se queda sin horarios para
+        consultar sin conexión y tiene que repetirla. La notificación muestra
+        el progreso y permite cancelar.»
+      - Vídeo: Datos → «Descargar» en una red → permiso de notificaciones →
+        notificación con progreso → «Cancelar».
 - [ ] Revisar las condiciones de las fuentes en `DATA_SOURCES.md`.
 - [ ] `python3 scripts/third_party_licenses.py` para actualizar los avisos de
       licencias si cambian las dependencias.

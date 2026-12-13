@@ -34,9 +34,10 @@ object AutoSyncScheduler {
      */
     fun claimStartupCheck(): Boolean = startupChecked.compareAndSet(false, true)
 
-    /** Trabajo diario, solo con wifi y batería suficiente. */
-    fun schedulePeriodic(context: Context) {
+    /** Trabajo diario, solo con wifi y batería suficiente. [delayHours]: no antes de esas horas. */
+    fun schedulePeriodic(context: Context, delayHours: Long = 0) {
         val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
+            .setInitialDelay(delayHours, TimeUnit.HOURS)
             .setConstraints(
                 Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
                     .setRequiresBatteryNotLow(true).setRequiresStorageNotLow(true).build(),
@@ -45,11 +46,14 @@ object AutoSyncScheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
+    /**
+     * Al apagar la descarga automática: se quitan la diaria y las automáticas, pero no las
+     * que el usuario ha pedido a mano ([FEEDS]).
+     */
     fun cancelAll(context: Context) {
         WorkManager.getInstance(context).apply {
             cancelUniqueWork(PERIODIC)
             cancelUniqueWork(NOW)
-            cancelUniqueWork(FEEDS)
             cancelUniqueWork(CONTINUE)
         }
     }
@@ -73,15 +77,38 @@ object AutoSyncScheduler {
         .build()
 
     /**
-     * Descarga unas redes concretas: el Metro de Barcelona al comprobar las claves o las que
-     * caducan al pulsar «Actualizar ahora». [wifiOnly] espera a una red sin medir.
+     * Descarga unas redes concretas: las que caducan al pulsar «Actualizar ahora» o, con
+     * [manual], la que el usuario descarga o actualiza en su tarjeta (aunque esté al día o
+     * la descarga automática esté apagada). [wifiOnly] espera a una red sin medir.
      */
-    fun download(context: Context, feeds: List<String>, wifiOnly: Boolean) {
+    fun download(context: Context, feeds: List<String>, wifiOnly: Boolean, manual: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).setRequiresStorageNotLow(true).build())
-            .setInputData(workDataOf(SyncWorker.FEEDS to feeds.toTypedArray()))
+            // La manual no espera a «almacenamiento bajo»: se queda sin explicación en la cola.
+            // Cada red se comprueba antes con fitsInStorage y, si no cabe, se avisa.
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).apply { if (!manual) setRequiresStorageNotLow(true) }.build(),
+            )
+            .setInputData(workDataOf(SyncWorker.FEEDS to feeds.toTypedArray(), SyncWorker.MANUAL to manual))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(FEEDS, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    /**
+     * Cancela las descargas en curso y las que esperan (manuales y automáticas). La diaria
+     * sigue programada para mañana; los horarios que había se conservan.
+     */
+    suspend fun cancelDownloads(context: Context, autoSync: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(NOW)
+        wm.cancelUniqueWork(FEEDS)
+        wm.cancelUniqueWork(CONTINUE)
+        // La diaria solo se toca si está descargando ahora: se para y se vuelve a programar
+        // para dentro de un día, para que no empiece otra vez enseguida.
+        val dailyRunning = wm.getWorkInfosForUniqueWorkFlow(PERIODIC).first().any { it.state == WorkInfo.State.RUNNING }
+        if (dailyRunning) {
+            wm.cancelUniqueWork(PERIODIC)
+            if (autoSync) schedulePeriodic(context, delayHours = 24)
+        }
     }
 
     /** La descarga automática que se está ejecutando ahora (inicial, de redes o diaria), o null. */
@@ -107,6 +134,7 @@ object AutoSyncScheduler {
     /** Estado actual para [planAutoSync]. */
     suspend fun input(repo: Repository, settings: SettingsStore, unmetered: Boolean): AutoSyncInput {
         val hasNap = settings.hasNapKey.first()
+        val rejected = settings.rejected.first()
         val feeds = repo.feeds().map { f ->
             FeedState(
                 id = f.id,
@@ -115,6 +143,7 @@ object AutoSyncScheduler {
                 requiresKey = f.requiresNapKey,
                 keyAvailable = !f.requiresNapKey || hasNap,
                 sizeMb = f.approxSizeMb.toInt(),
+                rejectedUntil = rejected[f.id]?.let { LocalDate.ofEpochDay(it + REJECT_COOLDOWN_DAYS) },
             )
         }
         return AutoSyncInput(

@@ -278,3 +278,71 @@ fn extreme_dates_do_not_hang_the_import() {
     let done = rx.recv_timeout(std::time::Duration::from_secs(30));
     assert!(done.is_ok(), "la importación se quedó colgada");
 }
+
+#[test]
+fn skipped_rows_are_counted_and_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut conn = db::open(&dir.path().join("t.sqlite")).unwrap();
+    let long_id = "x".repeat(300);
+    let zip = zip_of(&[
+        (
+            "stops.txt",
+            &format!(
+                "stop_id,stop_name,stop_lat,stop_lon\nA,A,40.0,-3.0\nB,B,40.1,-3.1\n{long_id},C,40.2,-3.2\n"
+            ),
+        ),
+        (
+            "routes.txt",
+            "route_id,route_short_name,route_long_name,route_type\nR,1,Uno,1\n",
+        ),
+        (
+            "trips.txt",
+            "route_id,service_id,trip_id,trip_headsign\nR,S,T,Fin\n",
+        ),
+        (
+            "stop_times.txt",
+            "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n\
+             T,08:00:00,08:00:00,A,1\nT,ocho,ocho,B,2\nT,08:20:00,08:20:00,B,tres\nT,08:30:00,08:30:00,B,4\n",
+        ),
+        ("calendar.txt", CALENDAR),
+    ]);
+    let stats = import_zip(
+        &mut conn,
+        "f",
+        Cursor::new(zip),
+        today(),
+        2,
+        &|_: &str, _: u64, _: u64| {},
+    )
+    .unwrap();
+    assert_eq!(stats.skipped_rows, 3);
+    let stored: i64 = conn
+        .query_row("SELECT skipped_rows FROM feeds WHERE feed = 'f'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(stored, 3);
+}
+
+#[test]
+fn old_databases_get_the_skipped_rows_column() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.sqlite");
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE feeds(feed TEXT PRIMARY KEY, imported_at INTEGER NOT NULL,
+             window_start INTEGER NOT NULL, window_end INTEGER NOT NULL,
+             approx_calendar INTEGER NOT NULL DEFAULT 0);
+             INSERT INTO feeds VALUES ('f', 1, 20260101, 20260102, 0);",
+        )
+        .unwrap();
+    }
+    let conn = db::open(&path).unwrap();
+    let n: i64 = conn
+        .query_row("SELECT skipped_rows FROM feeds WHERE feed = 'f'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(n, 0);
+}

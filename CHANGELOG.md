@@ -1,5 +1,36 @@
 # Cambios
 
+## v0.9.0 — Sin publicar
+
+Descargas más robustas y avisos más claros.
+
+- **Notificación y «Cancelar»:** las descargas que pides tú («Descargar»,
+  «Actualizar» o «Actualizar ahora») siguen aunque salgas de la app y muestran
+  una notificación con su progreso. Se pueden cancelar desde la notificación,
+  desde la tarjeta de la red o desde el aviso de descarga; al cancelar,
+  conservas los horarios que tenías. La app pide permiso para las
+  notificaciones al descargar una red a mano, mientras no lo hayas concedido;
+  si dices que no, la descarga funciona igual. Las descargas automáticas no
+  muestran notificación.
+- **Descargas cortadas:** si se corta la conexión, en las fuentes que lo
+  admiten (casi todas las del catálogo, comprobado el 13/12/2026) la descarga
+  continúa desde donde se quedó durante un día. Si el fichero cambió entre
+  medias y no casa, se vuelve a bajar entero.
+- **Redes rechazadas:** si una fuente publica datos no válidos, esa red no
+  se vuelve a bajar sola en 3 días. La tarjeta lo avisa y, con «Actualizar»,
+  puedes intentarlo antes.
+- **Filas omitidas:** la tarjeta de cada red avisa si al importar se dejaron
+  fuera filas no válidas de la fuente. En las pruebas del 13/12/2026 con 12
+  fuentes no se omitió ninguna.
+- **Mensajes de error:** los de las descargas y consultas son textos propios
+  en español. Ya no se muestra lo que manda el servidor (por ejemplo, la
+  descripción de un error de la EMT) ni identificadores internos de los datos.
+- **«Descargar» y «Actualizar»** en la tarjeta de una red funcionan aunque la
+  descarga automática esté apagada o los horarios estén al día. Si una red del
+  NAP no tiene clave, la tarjeta lo dice.
+- PRIVACY.md: versión 10 (permisos de notificación y de servicio en primer
+  plano, y descargas a medias).
+
 ## v0.8.2 — Sin publicar
 
 Correcciones de una revisión de seguridad interna de la 0.8.1. Según esa
