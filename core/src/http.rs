@@ -118,14 +118,14 @@ impl Http {
         let stall = Some(stall);
         let mut current: Uri = url
             .parse()
-            .map_err(|_| CoreError::data(format!("URL no válida: {url}")))?;
+            .map_err(|_| CoreError::data("dirección de la fuente de datos no válida"))?;
         self.check_scheme(&current)?;
         let mut send_headers = true;
         for _ in 0..=MAX_HOPS {
             let left = deadline.saturating_duration_since(std::time::Instant::now());
             if left.is_zero() {
                 return Err(CoreError::Network {
-                    msg: "timeout: global".into(),
+                    msg: "la fuente de datos no responde".into(),
                 });
             }
             let timeout = Some(left);
@@ -165,10 +165,8 @@ impl Http {
             }
             if matches!(method, Method::Post(_)) {
                 return Err(CoreError::Network {
-                    msg: format!(
-                        "el servidor redirigió una petición POST ({})",
-                        resp.status()
-                    ),
+                    msg: "la fuente de datos ha redirigido una petición que no se puede repetir"
+                        .into(),
                 });
             }
             let location = resp
@@ -176,7 +174,7 @@ impl Http {
                 .get("location")
                 .and_then(|v| v.to_str().ok())
                 .ok_or_else(|| CoreError::Network {
-                    msg: "redirección sin destino".into(),
+                    msg: "la fuente de datos redirige a una dirección no válida".into(),
                 })?;
             let next = resolve(&current, location)?;
             self.check_scheme(&next)?;
@@ -185,14 +183,14 @@ impl Http {
             current = next;
         }
         Err(CoreError::Network {
-            msg: "demasiadas redirecciones".into(),
+            msg: "la fuente de datos redirige demasiadas veces o a un sitio no válido".into(),
         })
     }
 
     fn check_scheme(&self, uri: &Uri) -> Result<()> {
         if self.https_only && uri.scheme_str() != Some("https") {
             return Err(CoreError::Network {
-                msg: format!("conexión no segura rechazada: {uri}"),
+                msg: "la fuente de datos pide una conexión no segura, y se ha rechazado".into(),
             });
         }
         Ok(())
@@ -249,7 +247,7 @@ impl Http {
             // solo los fallos al escribir en el disco son de almacenamiento.
             let n = reader
                 .read(&mut buf)
-                .map_err(|e| CoreError::Network { msg: e.to_string() })?;
+                .map_err(|e| CoreError::from_network_io(&e))?;
             if n == 0 {
                 break;
             }
@@ -352,7 +350,7 @@ fn same_origin(a: &Uri, b: &Uri) -> bool {
 /// Resuelve el destino de una redirección (absoluto o relativo) respecto a `base`.
 fn resolve(base: &Uri, location: &str) -> Result<Uri> {
     let bad = || CoreError::Network {
-        msg: format!("redirección no válida: {location}"),
+        msg: "la fuente de datos redirige a una dirección no válida".into(),
     };
     let scheme = base.scheme_str().ok_or_else(bad)?;
     let authority = base.authority().ok_or_else(bad)?.as_str();
@@ -420,6 +418,26 @@ mod tests {
             &uri("https://a.es/x"),
             &uri("https://a.es:8443/x")
         ));
+    }
+
+    #[test]
+    fn bad_urls_are_not_echoed() {
+        let http = Http::with_roots(Vec::new());
+        let err = http.get_string("ht tp://SECRETO", Duration::from_secs(1));
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
+        let err = resolve(&uri("https://a.es/x"), "https://SECRETO con espacios/");
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
+        let err = http.get_string("http://SECRETO/", Duration::from_secs(1));
+        assert!(
+            matches!(&err, Err(e) if !e.to_string().contains("SECRETO")),
+            "{err:?}"
+        );
     }
 
     #[test]

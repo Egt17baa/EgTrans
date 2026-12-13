@@ -241,7 +241,7 @@ pub fn get_stop(conn: &Connection, feed: &str, stop_id: &str) -> Result<StopInfo
             row_to_stop,
         )
         .optional()?
-        .ok_or_else(|| CoreError::not_found(format!("parada {stop_id}")))?;
+        .ok_or_else(|| CoreError::not_found("esa parada ya no está en los horarios descargados"))?;
     s.lines = lines_at(conn, feed, stop_id)?;
     Ok(s)
 }
@@ -543,7 +543,7 @@ fn guess_service_date(conn: &Connection, feed: &str, trip_id: &str, now: i64) ->
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let (Some(first), Some(last)) = (first, last) else {
-        return Err(CoreError::not_found(format!("viaje {trip_id}")));
+        return Err(CoreError::not_found("ese tren ya no está en los horarios descargados"));
     };
     let mut st = conn.prepare_cached(
         "SELECT sd.date FROM service_dates sd JOIN trips t ON t.feed = sd.feed AND t.service_id = sd.service_id
@@ -594,7 +594,7 @@ pub fn trip_details(
             |r| route_cols(r, 0),
         )
         .optional()?
-        .ok_or_else(|| CoreError::not_found(format!("viaje {trip_id}")))?;
+        .ok_or_else(|| CoreError::not_found("ese tren ya no está en los horarios descargados"))?;
 
     let first_timed_only: Option<i64> = conn
         .query_row(

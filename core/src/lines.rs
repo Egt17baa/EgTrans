@@ -196,7 +196,7 @@ fn route_ids_for_line(conn: &Connection, feed: &str, line_id: &str) -> Result<Ve
         .map(|r| r.route_id)
         .collect();
     if ids.is_empty() {
-        return Err(CoreError::not_found(format!("línea {line_id}")));
+        return Err(CoreError::not_found("esa línea ya no está en los horarios descargados"));
     }
     Ok(ids)
 }
@@ -648,7 +648,7 @@ pub fn line_details(conn: &Connection, feed: &str, line_id: &str) -> Result<Line
     let line = lines(conn, feed)?
         .into_iter()
         .find(|l| l.line_id == line_id)
-        .ok_or_else(|| CoreError::not_found(format!("línea {line_id}")))?;
+        .ok_or_else(|| CoreError::not_found("esa línea ya no está en los horarios descargados"))?;
     let route_ids = route_ids_for_line(conn, feed, line_id)?;
 
     // Secuencia de paradas de cada viaje.

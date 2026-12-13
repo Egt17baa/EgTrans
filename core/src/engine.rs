@@ -134,7 +134,7 @@ impl EgTrans {
         keep: &Keep,
     ) -> Result<ImportStats> {
         let def = catalog::find(feed_id)
-            .ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
+            .ok_or_else(|| CoreError::not_found("red desconocida"))?;
         let file = std::io::BufReader::with_capacity(1 << 20, File::open(path)?);
         // Conexión propia: las consultas de la interfaz siguen funcionando
         // mientras dura la importación (modo WAL).
@@ -265,7 +265,7 @@ impl EgTrans {
         listener: Box<dyn SyncListener>,
     ) -> Result<ImportStats> {
         let def = catalog::find(&feed_id)
-            .ok_or_else(|| CoreError::not_found(format!("feed {feed_id}")))?;
+            .ok_or_else(|| CoreError::not_found("red desconocida"))?;
         let key = nap_api_key
             .map(Zeroizing::new)
             .filter(|k| !k.trim().is_empty());
