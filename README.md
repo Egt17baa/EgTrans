@@ -20,10 +20,10 @@ interurbanos**.
 - **Planificador:** de una estación a otra con «Todo», «Cercanías» o «Metro»
   (cualquier metro), con transbordos a pie y hasta 5 alternativas y el
   recorrido en el mapa. Se calcula en el móvil, sin conexión.
-- **Horarios siempre al día:** se descargan solos la primera vez y se
-  actualizan con wifi antes de caducar. Las descargas muestran su progreso en
-  una notificación, se pueden cancelar y continúan donde se quedaron si se
-  corta la conexión.
+- **Horarios al día:** se descargan solos la primera vez y se actualizan con
+  wifi antes de caducar. Las que pides tú muestran su progreso en una
+  notificación; todas se pueden cancelar y, si se corta la conexión, en la
+  mayoría de las fuentes continúan donde se quedaron (durante un día).
 - **Paradas cercanas** y **favoritas**.
 - **Sin servidor:** la app descarga los datos abiertos oficiales y los procesa
   en el móvil, así que los horarios funcionan sin conexión.

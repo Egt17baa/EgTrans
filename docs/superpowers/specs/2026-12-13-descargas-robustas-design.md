@@ -92,13 +92,20 @@ de menos de 24 h y de más de 0 bytes:
   una vez.
 - El límite de 2 GiB cuenta el total (lo ya bajado más lo nuevo).
 
-Al cancelar o con un fallo de red, el parcial se conserva. Con éxito o con un
-error de datos, se borran el parcial y su `.json`. `delete_feed` también borra
-el parcial.
+Al cancelar o con un fallo de red durante la descarga, el parcial se conserva.
+Con éxito o con un error de datos, se borran el parcial y su `.json`. Si la
+descarga ya había terminado y se cancela o falla la importación, el fichero
+también se borra (decisión tomada tras la revisión: guardar un fichero completo
+exigiría comprobar con la fuente que sigue vigente). `delete_feed` también borra
+el parcial. El parcial caduca un día después del primer intento, aunque se
+continúe. Las descargas piden `Accept-Encoding: identity`, para que los rangos
+cuenten los bytes tal como llegan.
 
 **Filas omitidas.** `ImportStats.skipped_rows` cuenta las filas que se saltan
-por identificadores o campos demasiado largos, referencias a paradas, viajes o
-servicios inexistentes y horas no válidas. Se guarda en
+por identificadores o campos demasiado largos, y los horarios de paso y
+frecuencias con una hora o un orden no válidos. No cuenta los viajes de
+calendarios inexistentes o fuera de la ventana de días (no se distinguen de los
+que se filtran a propósito). Se guarda en
 `feeds.skipped_rows` (columna nueva, `ALTER TABLE ... ADD COLUMN ... DEFAULT 0`
 si falta) y `FeedInfo.skipped_rows` lo expone.
 
@@ -135,10 +142,12 @@ En un trabajo manual:
   solo comprueba que la red sigue existiendo y, si es del NAP, que hay clave);
 - se borra el enfriamiento de la red.
 
-**Primer plano.** `SyncWorker` llama a `setForeground(...)` con la notificación
-del canal «Descargas de horarios» (importancia baja, sin sonido), que muestra la
-red, la fase, el progreso y la acción «Cancelar»
-(`WorkManager.createCancelPendingIntent`). Si Android no deja pasar a primer
+**Primer plano.** Solo en las descargas que pide el usuario (redes concretas),
+`SyncWorker` llama a `setForeground(...)` con la notificación del canal
+«Descargas de horarios» (importancia baja, sin sonido), que muestra la red, la
+fase, el progreso y la acción «Cancelar» (un receptor propio no exportado, con
+un `PendingIntent` inmutable, que cancela todas las descargas como el botón de
+la app). Si Android no deja pasar a primer
 plano (trabajo arrancado en segundo plano), se sigue como hasta ahora, con el
 presupuesto de 7 minutos. En primer plano, el presupuesto no se aplica.
 

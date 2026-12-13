@@ -30,6 +30,11 @@ descarga de las fuentes oficiales; ver DATA_SOURCES.md.
 Tiempo real de Metro, Metro Ligero, autobuses interurbanos, urbanos y EMT:
 previsión del Consorcio Regional de Transportes de Madrid. Powered by CRTM
 (www.crtm.es) · datos explotados. Servicio sin documentar: puede cambiar.
+Llegadas de autobuses de la EMT de Madrid (API MobilityLabs, con la cuenta
+del usuario): Powered by EMT de Madrid.
+Horarios del Punto de Acceso Nacional (OUIGO, Metro de Granada y otros, con la
+clave del usuario): Powered by MITRAMS (www.transportes.gob.es) · datos
+explotados.
 Mapas: © OpenStreetMap contributors (ODbL), © OpenMapTiles, teselas de
 OpenFreeMap.
 
