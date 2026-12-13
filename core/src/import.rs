@@ -4,16 +4,17 @@
 //! leen fila a fila y solo se guardan los viajes que circulan dentro de la
 //! ventana de días pedida.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
+use std::rc::Rc;
 
 use rusqlite::{Connection, params};
 
 use crate::error::{CoreError, Result};
 use crate::text::{normalize, pretty_name};
 use crate::timeutil::{
-    Date, add_days, date_to_int, int_to_date, now_epoch, parse_gtfs_date, parse_gtfs_time,
-    weekday_index,
+    Date, add_days, date_to_int, now_epoch, parse_gtfs_date, parse_gtfs_time, weekday_index,
 };
 
 /// Avisos de progreso de la importación.
@@ -36,34 +37,98 @@ pub struct ImportStats {
     pub approximate_calendar: bool,
 }
 
+/// Límites frente a feeds manipulados. Los feeds reales quedan muy por debajo:
+/// filas de menos de 400 bytes, nombres de menos de 100 caracteres y ficheros
+/// de menos de 300 MB.
+const MAX_RECORD_BYTES: u64 = 256 * 1024;
+const MAX_FIELD_BYTES: usize = 16 * 1024;
+const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const CSV_BUFFER: usize = 64 * 1024;
+/// Largo máximo de los nombres que se guardan (paradas, líneas, destinos).
+pub(crate) const MAX_NAME_CHARS: usize = 200;
+
+/// Lector que corta un fichero del zip demasiado grande o una fila demasiado
+/// larga antes de que el lector CSV la acumule en memoria.
+struct Guarded<R> {
+    inner: R,
+    /// Bytes leídos desde la última fila completa.
+    since_record: Rc<Cell<u64>>,
+    /// Bytes descomprimidos leídos en total.
+    total: u64,
+}
+
+impl<R: Read> Read for Guarded<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.total += n as u64;
+        let since = self.since_record.get() + n as u64;
+        self.since_record.set(since);
+        if self.total > MAX_ENTRY_BYTES {
+            return Err(std::io::Error::other(
+                "un fichero del feed es demasiado grande",
+            ));
+        }
+        if since > MAX_RECORD_BYTES + CSV_BUFFER as u64 {
+            return Err(std::io::Error::other(
+                "una fila del feed es demasiado larga",
+            ));
+        }
+        Ok(n)
+    }
+}
+
 /// Lector CSV con acceso a columnas por nombre (tolera BOM y espacios).
 struct Table<R: Read> {
-    rdr: csv::Reader<R>,
+    rdr: csv::Reader<Guarded<R>>,
     cols: HashMap<String, usize>,
     rec: csv::StringRecord,
+    since_record: Rc<Cell<u64>>,
 }
 
 impl<R: Read> Table<R> {
     fn new(r: R) -> Result<Self> {
+        let since_record = Rc::new(Cell::new(0));
+        let guarded = Guarded {
+            inner: r,
+            since_record: Rc::clone(&since_record),
+            total: 0,
+        };
         let mut rdr = csv::ReaderBuilder::new()
             .flexible(true)
             .trim(csv::Trim::All)
-            .from_reader(r);
+            .buffer_capacity(CSV_BUFFER)
+            .from_reader(guarded);
         let cols = rdr
             .headers()?
             .iter()
             .enumerate()
             .map(|(i, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), i))
             .collect();
+        since_record.set(0);
         Ok(Self {
             rdr,
             cols,
             rec: csv::StringRecord::new(),
+            since_record,
         })
     }
 
+    /// Siguiente fila; se saltan las que traen un campo absurdamente largo.
     fn next(&mut self) -> Result<bool> {
-        Ok(self.rdr.read_record(&mut self.rec)?)
+        loop {
+            if !self.rdr.read_record(&mut self.rec)? {
+                return Ok(false);
+            }
+            self.since_record.set(0);
+            if self.rec.iter().all(|f| f.len() <= MAX_FIELD_BYTES) {
+                return Ok(true);
+            }
+        }
+    }
+
+    /// Bytes descomprimidos leídos hasta ahora.
+    fn bytes_read(&self) -> u64 {
+        self.rdr.get_ref().total
     }
 
     fn idx(&self, name: &str) -> Option<usize> {
@@ -73,6 +138,20 @@ impl<R: Read> Table<R> {
     fn get(&self, idx: Option<usize>) -> &str {
         idx.and_then(|i| self.rec.get(i)).unwrap_or("").trim()
     }
+
+    /// Nombre para mostrar, recortado a [`MAX_NAME_CHARS`].
+    fn name(&self, idx: Option<usize>) -> String {
+        cut(pretty_name(self.get(idx)))
+    }
+}
+
+/// Recorta un texto a [`MAX_NAME_CHARS`] caracteres.
+fn cut(mut s: String) -> String {
+    if let Some((i, _)) = s.char_indices().nth(MAX_NAME_CHARS) {
+        s.truncate(i);
+        s.truncate(s.trim_end().len());
+    }
+    s
 }
 
 fn open_entry<'a, R: Read + Seek>(
@@ -95,15 +174,72 @@ fn opt(s: &str) -> Option<&str> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+/// Filas máximas de `calendar.txt` y de `calendar_dates.txt`. Los feeds reales
+/// tienen unos pocos miles.
+pub(crate) const MAX_PERIODS: usize = 100_000;
+pub(crate) const MAX_EXCEPTIONS: usize = 2_000_000;
+
+/// Calendario del feed con los servicios numerados.
+#[derive(Default)]
+struct Calendar {
+    ids: Vec<String>,
+    /// (servicio, días de la semana, desde, hasta) de `calendar.txt`.
+    periods: Vec<(u32, [bool; 7], Date, Date)>,
+    /// Fecha → (servicio, se añade) de `calendar_dates.txt`, en orden del fichero.
+    exceptions: HashMap<i64, Vec<(u32, bool)>>,
+    first: Option<Date>,
+    last: Option<Date>,
+}
+
+impl Calendar {
+    fn intern(&mut self, index: &mut HashMap<String, u32>, id: &str) -> u32 {
+        if let Some(&n) = index.get(id) {
+            return n;
+        }
+        let n = self.ids.len() as u32;
+        self.ids.push(id.to_string());
+        index.insert(id.to_string(), n);
+        n
+    }
+
+    fn widen(&mut self, from: Date, to: Date) {
+        self.first = Some(self.first.map_or(from, |f| f.min(from)));
+        self.last = Some(self.last.map_or(to, |l| l.max(to)));
+    }
+
+    /// Servicios que circulan el día `d`, ordenados.
+    fn on(&self, d: Date) -> Vec<u32> {
+        let wd = weekday_index(d);
+        let mut set: Vec<u32> = self
+            .periods
+            .iter()
+            .filter(|(_, mask, s, e)| *s <= d && d <= *e && mask[wd])
+            .map(|p| p.0)
+            .collect();
+        if let Some(ex) = self.exceptions.get(&date_to_int(d)) {
+            for (id, added) in ex {
+                if *added {
+                    set.push(*id);
+                } else {
+                    set.retain(|x| x != id);
+                }
+            }
+        }
+        set.sort_unstable();
+        set.dedup();
+        set
+    }
+}
+
 /// Fechas activas por servicio dentro de [start, end].
 fn read_calendar<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
     start: Date,
     end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
-    // Periodos semanales (calendar.txt) y excepciones (calendar_dates.txt).
-    let mut periods: Vec<(String, [bool; 7], Date, Date)> = Vec::new();
-    let mut exceptions: Vec<(String, Date, bool)> = Vec::new();
+    let mut cal = Calendar::default();
+    let mut index: HashMap<String, u32> = HashMap::new();
+    let too_big = || CoreError::data("el calendario del feed tiene demasiadas filas");
 
     if let Some(f) = open_entry(zip, "calendar.txt")? {
         let mut t = Table::new(f)?;
@@ -124,120 +260,94 @@ fn read_calendar<R: Read + Seek>(
                 mask[i] = t.get(*d) == "1";
             }
             if let (Some(s), Some(e)) = (parse_gtfs_date(t.get(sd)), parse_gtfs_date(t.get(ed))) {
-                periods.push((t.get(sid).to_string(), mask, s, e));
+                if cal.periods.len() >= MAX_PERIODS {
+                    return Err(too_big());
+                }
+                let id = cal.intern(&mut index, t.get(sid));
+                cal.periods.push((id, mask, s, e));
+                cal.widen(s, e);
             }
         }
     }
     if let Some(f) = open_entry(zip, "calendar_dates.txt")? {
         let mut t = Table::new(f)?;
         let (sid, dt, ex) = (t.idx("service_id"), t.idx("date"), t.idx("exception_type"));
+        let mut rows = 0usize;
         while t.next()? {
             if let Some(date) = parse_gtfs_date(t.get(dt)) {
-                exceptions.push((t.get(sid).to_string(), date, t.get(ex) == "1"));
+                rows += 1;
+                if rows > MAX_EXCEPTIONS {
+                    return Err(too_big());
+                }
+                let id = cal.intern(&mut index, t.get(sid));
+                cal.exceptions
+                    .entry(date_to_int(date))
+                    .or_default()
+                    .push((id, t.get(ex) == "1"));
+                cal.widen(date, date);
             }
         }
     }
+    drop(index);
 
-    let active = services_by_date(&periods, &exceptions, start, end);
+    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
+    let fill = |active: &mut HashMap<String, HashSet<i64>>, d: Date, set: &[u32]| {
+        for &id in set {
+            active
+                .entry(cal.ids[id as usize].clone())
+                .or_default()
+                .insert(date_to_int(d));
+        }
+    };
+    let mut d = start;
+    while d <= end {
+        fill(&mut active, d, &cal.on(d));
+        d = add_days(d, 1);
+    }
     if !active.is_empty() {
-        return Ok((invert(active), false));
+        return Ok((active, false));
     }
     // El feed está caducado o aún no ha empezado: horarios aproximados por día
     // de la semana para no dejar al usuario sin información. Para cada día se
     // toma el conjunto de servicios más habitual de ese día en todo el feed
     // (así un festivo que cayó en jueves no añade su horario a todos los jueves).
-    let Some(first) = periods
-        .iter()
-        .map(|p| p.2)
-        .chain(exceptions.iter().map(|e| e.1))
-        .min()
-    else {
-        return Ok((HashMap::new(), true));
+    let (Some(first), Some(last)) = (cal.first, cal.last) else {
+        return Ok((active, true));
     };
-    let last = periods
-        .iter()
-        .map(|p| p.3)
-        .chain(exceptions.iter().map(|e| e.1))
-        .max()
-        .unwrap_or(first);
-    // Como mucho los dos últimos años del feed.
+    // Como mucho los dos últimos años del feed. Cada día se resume en una huella
+    // de su conjunto de servicios, para no guardar dos años de listas.
     let first = first.max(add_days(last, -730));
-    let history = services_by_date(&periods, &exceptions, first, last);
-    let mut counts: [HashMap<Vec<String>, (usize, i64)>; 7] = Default::default();
-    for (date, services) in &history {
-        let mut set: Vec<String> = services.iter().cloned().collect();
-        set.sort();
-        let Some(day) = int_to_date(*date) else {
-            continue;
-        };
-        let wd = weekday_index(day);
-        let e = counts[wd].entry(set).or_insert((0, 0));
-        e.0 += 1;
-        e.1 = e.1.max(*date);
-    }
-    // El más frecuente; en caso de empate, el más reciente.
-    let usual: Vec<Option<Vec<String>>> = counts
-        .iter()
-        .map(|c| {
-            c.iter()
-                .max_by_key(|(_, (n, last))| (*n, *last))
-                .map(|(set, _)| set.clone())
-        })
-        .collect();
-    let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
-    let mut d = start;
-    while d <= end {
-        if let Some(set) = &usual[weekday_index(d)] {
-            for id in set {
-                active.entry(id.clone()).or_default().insert(date_to_int(d));
-            }
+    let mut counts: [HashMap<u64, (usize, Date)>; 7] = Default::default();
+    let mut d = first;
+    while d <= last {
+        let set = cal.on(d);
+        if !set.is_empty() {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&set, &mut h);
+            let e = counts[weekday_index(d)]
+                .entry(std::hash::Hasher::finish(&h))
+                .or_insert((0, d));
+            e.0 += 1;
+            e.1 = e.1.max(d);
         }
         d = add_days(d, 1);
     }
+    // El más frecuente; en caso de empate, el más reciente.
+    let usual: Vec<Vec<u32>> = counts
+        .iter()
+        .map(|c| {
+            c.values()
+                .max_by_key(|(n, last)| (*n, *last))
+                .map(|(_, example)| cal.on(*example))
+                .unwrap_or_default()
+        })
+        .collect();
+    let mut d = start;
+    while d <= end {
+        fill(&mut active, d, &usual[weekday_index(d)]);
+        d = add_days(d, 1);
+    }
     Ok((active, true))
-}
-
-/// Servicios que circulan cada día entre `from` y `to` (fecha → servicios).
-fn services_by_date(
-    periods: &[(String, [bool; 7], Date, Date)],
-    exceptions: &[(String, Date, bool)],
-    from: Date,
-    to: Date,
-) -> HashMap<i64, HashSet<String>> {
-    let mut out: HashMap<i64, HashSet<String>> = HashMap::new();
-    for (id, mask, s, e) in periods {
-        let mut d = from.max(*s);
-        while d <= to.min(*e) {
-            if mask[weekday_index(d)] {
-                out.entry(date_to_int(d)).or_default().insert(id.clone());
-            }
-            d = add_days(d, 1);
-        }
-    }
-    for (id, date, added) in exceptions {
-        if *date < from || *date > to {
-            continue;
-        }
-        let key = date_to_int(*date);
-        if *added {
-            out.entry(key).or_default().insert(id.clone());
-        } else if let Some(set) = out.get_mut(&key) {
-            set.remove(id);
-        }
-    }
-    out.retain(|_, v| !v.is_empty());
-    out
-}
-
-/// fecha → servicios  ⇒  servicio → fechas.
-fn invert(by_date: HashMap<i64, HashSet<String>>) -> HashMap<String, HashSet<i64>> {
-    let mut out: HashMap<String, HashSet<i64>> = HashMap::new();
-    for (date, services) in by_date {
-        for id in services {
-            out.entry(id).or_default().insert(date);
-        }
-    }
-    out
 }
 
 pub fn import_zip<R: Read + Seek>(
@@ -332,7 +442,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         )?;
         while t.next()? {
-            let nm = pretty_name(t.get(name));
+            let nm = t.name(name);
             ins.execute(params![
                 feed,
                 t.get(id),
@@ -373,16 +483,17 @@ pub fn import_zip_filtered<R: Read + Seek>(
             }
             kept_routes.insert(t.get(id).to_string());
             // Renfe Cercanías rellena con espacios internos ("Principe Pio   -Aeropuerto").
-            let long = t
+            let long = cut(t
                 .get(ln)
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ")
-                .replace(" -", " - ");
+                .replace(" -", " - "));
+            let short = cut(t.get(sn).to_string());
             ins.execute(params![
                 feed,
                 t.get(id),
-                opt(t.get(sn)),
+                opt(&short),
                 opt(&long),
                 route_type,
                 opt(t.get(c)),
@@ -420,14 +531,15 @@ pub fn import_zip_filtered<R: Read + Seek>(
             if !route_types.is_empty() && !kept_routes.contains(t.get(rid)) {
                 continue;
             }
-            let headsign = pretty_name(t.get(hs));
+            let headsign = t.name(hs);
+            let short = cut(t.get(sn).to_string());
             ins.execute(params![
                 feed,
                 t.get(tid),
                 t.get(rid),
                 t.get(sid),
                 opt(&headsign),
-                opt(t.get(sn))
+                opt(&short)
             ])?;
             kept.insert(t.get(tid).to_string());
             stats.trips += 1;
@@ -436,8 +548,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
 
     if let Some(f) = open_entry(&mut zip, "stop_times.txt")? {
         let total = f.size();
-        let counter = CountingReader { inner: f, read: 0 };
-        let mut t = Table::new(counter)?;
+        let mut t = Table::new(f)?;
         let (tid, arr, dep, sid, seq) = (
             t.idx("trip_id"),
             t.idx("arrival_time"),
@@ -452,7 +563,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
         while t.next()? {
             rows += 1;
             if rows % 200_000 == 0 {
-                progress.report("horarios", t.rdr.get_ref().read, total);
+                progress.report("horarios", t.bytes_read(), total);
             }
             let trip = t.get(tid);
             if !kept.contains(trip) {
@@ -675,17 +786,4 @@ fn drop_informative_frequencies(conn: &Connection, feed: &str) -> Result<()> {
         conn.execute("DELETE FROM frequencies WHERE feed = ?1", params![feed])?;
     }
     Ok(())
-}
-
-struct CountingReader<R> {
-    inner: R,
-    read: u64,
-}
-
-impl<R: Read> Read for CountingReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.read += n as u64;
-        Ok(n)
-    }
 }

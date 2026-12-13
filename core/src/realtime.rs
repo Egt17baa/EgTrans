@@ -6,6 +6,42 @@ use serde::{Deserialize, Deserializer};
 
 use crate::error::Result;
 
+/// Topes de elementos por lista: un feed real queda muy por debajo, y uno
+/// malicioso no puede llenar la memoria con millones de objetos vacíos.
+pub(crate) const MAX_ENTITIES: usize = 50_000;
+pub(crate) const MAX_ITEMS: usize = 200;
+
+/// Lee una lista quedándose con los `N` primeros elementos y saltando el resto
+/// sin guardarlo.
+fn de_capped<'de, D, T, const N: usize>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Capped<T, const N: usize>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>, const N: usize> serde::de::Visitor<'de> for Capped<T, N> {
+        type Value = Vec<T>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("una lista")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(N).min(1024));
+            while out.len() < N {
+                match seq.next_element()? {
+                    Some(v) => out.push(v),
+                    None => return Ok(out),
+                }
+            }
+            while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+            Ok(out)
+        }
+        fn visit_unit<E>(self) -> Result<Vec<T>, E> {
+            Ok(Vec::new())
+        }
+    }
+    d.deserialize_any(Capped::<T, N>(std::marker::PhantomData))
+}
+
 /// Acepta números que llegan como cadenas ("1796931987") o como números.
 fn de_opt_i64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
     #[derive(Deserialize)]
@@ -27,7 +63,7 @@ fn de_opt_i64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> 
 pub struct FeedMessage {
     #[serde(default)]
     pub header: Header,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_capped::<_, _, MAX_ENTITIES>")]
     pub entity: Vec<Entity>,
 }
 
@@ -59,7 +95,7 @@ pub struct TripDescriptor {
 pub struct TripUpdate {
     #[serde(default)]
     pub trip: TripDescriptor,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_capped::<_, _, MAX_ITEMS>")]
     pub stop_time_update: Vec<StopTimeUpdate>,
     #[serde(default, deserialize_with = "de_opt_i64")]
     pub delay: Option<i64>,
@@ -111,9 +147,9 @@ pub struct VehicleDescriptor {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Alert {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_capped::<_, _, MAX_ITEMS>")]
     pub active_period: Vec<TimeRange>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_capped::<_, _, MAX_ITEMS>")]
     pub informed_entity: Vec<EntitySelector>,
     pub header_text: Option<Translated>,
     pub description_text: Option<Translated>,
@@ -138,7 +174,7 @@ pub struct EntitySelector {
 
 #[derive(Debug, Deserialize)]
 pub struct Translated {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_capped::<_, _, MAX_ITEMS>")]
     pub translation: Vec<Translation>,
 }
 
@@ -302,6 +338,32 @@ pub fn platform_from_label(label: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_lists_are_capped() {
+        let stu = r#"{"stopId":"1"}"#;
+        let stus = vec![stu; MAX_ITEMS + 50].join(",");
+        let sel = vec![r#"{"stopId":"1"}"#; MAX_ITEMS + 50].join(",");
+        let tu = format!(
+            r#"{{"id":"T","tripUpdate":{{"trip":{{"tripId":"T"}},"stopTimeUpdate":[{stus}]}},
+               "alert":{{"informedEntity":[{sel}]}}}}"#
+        );
+        let empty = r#"{"id":"x"}"#;
+        let mut entities = vec![tu];
+        entities.extend(std::iter::repeat_n(empty.to_string(), MAX_ENTITIES + 10));
+        let json = format!(r#"{{"entity":[{}]}}"#, entities.join(","));
+        let msg = parse(&json).unwrap();
+        assert_eq!(msg.entity.len(), MAX_ENTITIES);
+        let first = &msg.entity[0];
+        assert_eq!(
+            first.trip_update.as_ref().unwrap().stop_time_update.len(),
+            MAX_ITEMS
+        );
+        assert_eq!(
+            first.alert.as_ref().unwrap().informed_entity.len(),
+            MAX_ITEMS
+        );
+    }
 
     const TU: &str = r#"{"header":{"gtfsRealtimeVersion":"2.0","timestamp":"1796931663"},
       "entity":[{"id":"TU1","tripUpdate":{"trip":{"tripId":"T1","scheduleRelationship":"SCHEDULED"},
