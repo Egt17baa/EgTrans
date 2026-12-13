@@ -57,7 +57,7 @@ pub struct EgTrans {
     data_dir: PathBuf,
     conn: Mutex<Connection>,
     http: Http,
-    rt: Mutex<HashMap<RailNetwork, RtSnapshot>>,
+    rt: Mutex<HashMap<RailNetwork, Arc<RtSnapshot>>>,
     emt_token: Mutex<TokenCache>,
     /// Llegadas del CRTM por código de parada: hora de la última consulta y la
     /// última respuesta buena (`None` si nunca la hubo).
@@ -79,12 +79,12 @@ impl EgTrans {
 
     /// Instantánea de tiempo real; ante un fallo de red devuelve la última
     /// buena (si la hay) para no dejar la pantalla vacía.
-    fn snapshot(&self, network: RailNetwork, force: bool) -> Result<RtSnapshot> {
+    fn snapshot(&self, network: RailNetwork, force: bool) -> Result<Arc<RtSnapshot>> {
         let t = now();
         if !force {
             if let Some(s) = lock(&self.rt).get(&network) {
                 if t - s.fetched_at < RT_TTL {
-                    return Ok(s.clone());
+                    return Ok(Arc::clone(s));
                 }
             }
         }
@@ -116,11 +116,12 @@ impl EgTrans {
         }
         if ok == 0 {
             if let Some(old) = lock(&self.rt).get(&network) {
-                return Ok(old.clone());
+                return Ok(Arc::clone(old));
             }
             return Err(last_err.unwrap_or_else(|| CoreError::data("sin datos")));
         }
-        lock(&self.rt).insert(network, snap.clone());
+        let snap = Arc::new(snap);
+        lock(&self.rt).insert(network, Arc::clone(&snap));
         Ok(snap)
     }
 
@@ -342,9 +343,11 @@ impl EgTrans {
 
     pub fn delete_feed(&self, feed_id: String) -> Result<()> {
         let conn = lock(&self.conn);
-        conn.execute_batch("BEGIN")?;
-        crate::db::delete_feed(&conn, &feed_id)?;
-        conn.execute_batch("COMMIT")?;
+        // Si algo falla (disco lleno), la transacción se deshace al soltarla y la
+        // conexión compartida no se queda dentro de ella.
+        let tx = conn.unchecked_transaction()?;
+        crate::db::delete_feed(&tx, &feed_id)?;
+        tx.commit()?;
         // Borrar una red libera su espacio en el disco del móvil. Se compacta con otra
         // conexión, sin bloquear el resto de llamadas mientras tanto.
         drop(conn);
@@ -450,7 +453,7 @@ impl EgTrans {
             now(),
             limit,
             i64::from(horizon_minutes) * 60,
-            rt.as_ref(),
+            rt.as_deref(),
         )
     }
 
@@ -468,7 +471,7 @@ impl EgTrans {
             &trip_id,
             service_date,
             now(),
-            rt.as_ref(),
+            rt.as_deref(),
         )
     }
 
@@ -672,5 +675,28 @@ fn remove_leftover_downloads(dir: &std::path::Path) {
         if path.extension().is_some_and(|x| x == "download") && path.is_file() {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_delete_does_not_leave_the_transaction_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = EgTrans::new(dir.path().to_string_lossy().into_owned()).unwrap();
+        lock(&e.conn)
+            .execute_batch(
+                "CREATE TEMP TRIGGER falla BEFORE DELETE ON stops
+                 BEGIN SELECT RAISE(ABORT, 'disco lleno'); END;
+                 INSERT INTO stops(feed, stop_id, name, norm) VALUES ('f', 'A', 'A', 'a');",
+            )
+            .unwrap();
+        assert!(e.delete_feed("f".into()).is_err());
+        assert!(
+            lock(&e.conn).is_autocommit(),
+            "la conexión se quedó dentro de la transacción"
+        );
     }
 }

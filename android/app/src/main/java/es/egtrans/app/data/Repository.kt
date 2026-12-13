@@ -147,14 +147,22 @@ private fun systemCaCertificates(): List<ByteArray> = runCatching {
         .mapNotNull { (ks.getCertificate(it) as? X509Certificate)?.encoded }
 }.getOrDefault(emptyList())
 
-/** Mensaje legible para el usuario. */
 /** Redes que se descargan del NAP con la clave del usuario. */
 val NAP_FEEDS = setOf("ouigo", "metro-granada")
 
 fun usesNapKey(feedId: String): Boolean = feedId in NAP_FEEDS
 
+/** Fallos de red que son un corte o un tiempo agotado (ureq los da en inglés). */
+private val CUT_CONNECTION = listOf("timeout", "connection reset", "broken pipe", "unexpected eof")
+
+/** Mensaje legible para el usuario. */
 fun Throwable.userMessage(): String = when (this) {
-    is CoreException.Network -> "Sin conexión con la fuente de datos. ${msg.take(140)}"
+    is CoreException.Network ->
+        if (CUT_CONNECTION.any { msg.contains(it, ignoreCase = true) }) {
+            "La conexión se ha cortado o la fuente de datos no responde. Vuelve a intentarlo en un momento."
+        } else {
+            "Sin conexión con la fuente de datos. ${msg.take(140)}"
+        }
     is CoreException.Auth -> msg
     is CoreException.NotFound -> "No encontrado: $msg"
     is CoreException.Data -> "Datos no válidos: $msg"

@@ -2,6 +2,7 @@ package es.egtrans.app.ui.settings
 
 import androidx.compose.material3.Switch
 import androidx.compose.foundation.selection.toggleable
+import android.widget.Toast
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -57,6 +58,7 @@ import es.egtrans.app.data.Secret
 import es.egtrans.app.data.SettingsStore
 import es.egtrans.app.data.userMessage
 import es.egtrans.app.ui.common.modeIcon
+import es.egtrans.app.ui.common.openSafely
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.first
@@ -206,7 +208,13 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
             }
             EmtCard(repo, settings)
             NapCard(settings)
-            AboutCard(onOpen = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }, onOpenLicenses = onOpenLicenses)
+            AboutCard(
+                onOpen = { url ->
+                    val opened = openSafely { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                    if (!opened) Toast.makeText(context, "No hay ninguna app para abrir el enlace", Toast.LENGTH_SHORT).show()
+                },
+                onOpenLicenses = onOpenLicenses,
+            )
         }
     }
 }

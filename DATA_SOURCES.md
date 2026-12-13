@@ -23,7 +23,7 @@ publicación: los portales pueden cambiarlas.
 | **Metro de Málaga** — [GTFS](https://metromalaga.es/GTFS/GTFS_METRO_MALAGA.zip) | Horarios GTFS | Metro de Málaga enlaza un PDF «Acceso a datos públicos de Metro Málaga, licencia y condiciones de uso» que hoy da error 404. **Pendiente de revisar esas condiciones.** | «Origen de los datos: Metro de Málaga» |
 | **Metro de Sevilla** — [GTFS](https://metro-sevilla.es/google-transit/google_transit.zip) | Horarios GTFS (frecuencias) | Publicado por Metro de Sevilla en su web; el mismo conjunto figura en el NAP con su [licencia de datos](https://nap.transportes.gob.es/licencia-datos). | «Origen de los datos: Metro de Sevilla» |
 | **Metro de Granada (Junta de Andalucía)** — vía NAP | Horarios GTFS | Solo en el NAP, con la clave del usuario. [Licencia del NAP](https://nap.transportes.gob.es/licencia-datos). | «Powered by MITRAMS · datos explotados · Metro de Granada (Junta de Andalucía)» |
-| **FGC** — [GTFS](https://www.fgc.cat/google/google_transit.zip) | Horarios GTFS de metro (L6, L7, L8, L12) y trenes S y R (sin cremalleras, funiculares ni autobuses) | **CC BY 4.0** (catálogo de datos abiertos de FGC y datos.gob.es). | «Origen de los datos: FGC, CC BY 4.0» |
+| **FGC** — [GTFS](https://www.fgc.cat/google/google_transit.zip) | Horarios GTFS de metro (L6, L7, L8, L12) y trenes S y R (sin cremalleras, funiculares ni autobuses) | **CC BY 4.0** (catálogo de datos abiertos de FGC y datos.gob.es). | «Origen de los datos: FGC, CC BY 4.0 · datos modificados por EgTrans» |
 | **OpenFreeMap / OpenStreetMap** — [términos](https://openfreemap.org/tos/) | Teselas del mapa base | Uso comercial permitido, sin límites de visualización. Atribución obligatoria: «© OpenMapTiles» y «Data from OpenStreetMap» (MapLibre la muestra con el botón ⓘ). Peticiones servidas a través de Cloudflare. Ley húngara. | Botón de atribución de MapLibre + «Acerca de» |
 
 ## Decisiones de diseño que se derivan
@@ -45,6 +45,30 @@ publicación: los portales pueden cambiarlas.
 6. **Sin logotipos ni sugerencia de patrocinio.** Solo se usan nombres de
    operadores y colores de línea de forma descriptiva, con un aviso de que la
    app no está afiliada a ningún operador.
+
+## Cambios técnicos al importar los datos
+
+Para proteger el dispositivo frente a ficheros dañados o manipulados, la app
+aplica estos cambios al importar los horarios (GTFS) y el tiempo real:
+
+- Los nombres de paradas, líneas y destinos, y los códigos y colores, se
+  recortan a 200 caracteres.
+- Se omiten las filas con identificadores de más de 255 bytes o con algún campo
+  de más de 16 KB, y no se tienen en cuenta las fechas anteriores al año 2000
+  ni posteriores al 2100.
+- Se rechaza el conjunto entero si supera los límites de tamaño (filas de
+  256 KB, 2 GB por fichero, 4 GB descomprimidos) o de calendario. En ese caso
+  se conservan los datos importados antes.
+- Del tiempo real se leen como mucho 1 000 elementos por lista y 200 000 por
+  mensaje.
+- Además, los nombres escritos solo en mayúsculas se muestran con mayúscula
+  inicial, y de algunas redes solo se importan ciertos modos (ver más abajo).
+
+Con los datos que publican hoy las fuentes, estos límites no se activan: las
+nueve redes probadas el 13/12/2026 se importan igual que sin ellos. Son cambios
+técnicos que no alteran el sentido de la información. A efectos de CC BY 4.0 se
+indican como modificación (sección 3(a)(1)(B)). Se siguen citando la fuente y
+la fecha de actualización.
 
 ## Línea 3 de Metro (itinerarios del CRTM)
 

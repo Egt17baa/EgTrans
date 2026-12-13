@@ -1,5 +1,39 @@
 # Cambios
 
+## v0.8.2 — Sin publicar
+
+Correcciones de una revisión de seguridad interna de la 0.8.1. Según esa
+revisión, ninguno de estos fallos permitía leer tus datos ni tus claves: unos
+datos o una conexión manipulados podían cerrar la app o dejarla bloqueada.
+
+- **Conexiones colgadas:** si un servidor deja de mandar datos durante 30
+  segundos (60 en las descargas de horarios, para pasar un túnel), la conexión
+  se corta. Las llegadas de la EMT esperan como mucho 15 segundos y una
+  descarga, 30 minutos. Antes podían quedarse esperando para siempre y
+  bloquear las demás actualizaciones. Una descarga cortada se reintenta como
+  fallo de red y la app lo explica en español.
+- **Horarios manipulados:** se rechazan las filas de más de 256 KB y los feeds
+  de más de 4 GB descomprimidos, se saltan las filas con identificadores de más
+  de 255 bytes o campos absurdamente largos, y los nombres y códigos se
+  recortan a 200 caracteres. En las pruebas, un zip
+  manipulado de 400 KB llegaba a ocupar 2,8 GB de memoria; ahora queda dentro
+  de estos límites. Si se rechaza, se conservan los horarios que tenías. Con
+  los datos que publican hoy las fuentes, estos límites no se notan (ver
+  DATA_SOURCES.md).
+- **Calendarios enormes:** como mucho 100 000 periodos, 2 millones de fechas
+  sueltas y un millón de días de servicio, y fechas entre los años 2000 y 2100.
+  Calcular el horario aproximado de una red caducada gasta mucha menos memoria
+  (de 1 GB a 12 MB en el peor caso medido).
+- **Tiempo real de Renfe:** respuestas de 16 MB como mucho y un tope de
+  elementos por lista (1 000 paradas o afectados por aviso) y por mensaje
+  (200 000). Las respuestas de la EMT, 2 MB como mucho. Se reutiliza sin copiarlo en cada consulta.
+- **Borrar una red:** si falla (por ejemplo, con el disco lleno), se deshace
+  del todo.
+- **«Acerca de»:** si no hay navegador, avisa en lugar de cerrar la app.
+- **Atribución de FGC:** indica que los datos están modificados por EgTrans,
+  como las de València y la Generalitat. DATA_SOURCES.md explica qué cambios
+  técnicos se hacen al importar.
+
 ## v0.8.1 — Sin publicar
 
 Correcciones de las revisiones de la 0.8.0 (ingeniero móvil, doctor Rust y

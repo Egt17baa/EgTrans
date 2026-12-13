@@ -24,9 +24,29 @@ static PROVIDER: Once = Once::new();
 /// Número máximo de redirecciones que se siguen.
 const MAX_HOPS: usize = 5;
 
+/// Tiempo máximo sin recibir ni enviar datos: corta las conexiones paradas sin
+/// limitar las descargas grandes que avanzan. Las descargas aguantan el doble,
+/// para pasar un túnel sin cobertura.
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Tamaño máximo de una respuesta de tiempo real (ya descomprimida).
+pub(crate) const RT_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Tamaño máximo de la respuesta de una API (EMT, TMB…).
+pub(crate) const API_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Tiempo máximo de una llamada a una API (EMT, TMB…), que se hace con la
+/// pantalla abierta.
+const API_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Tiempo máximo de la descarga de un feed (unos 225 MB a 1 Mbit/s).
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
 pub struct Http {
     agent: Agent,
     https_only: bool,
+    /// Tiempo máximo sin datos de las llamadas a API (las descargas, el doble).
+    stall: Duration,
 }
 
 enum Method<'a> {
@@ -37,10 +57,10 @@ enum Method<'a> {
 impl Http {
     /// Cliente que confía en las CA dadas (DER). Vacío = raíces por defecto.
     pub fn with_roots(system_roots: Vec<Vec<u8>>) -> Self {
-        Self::build(select_roots(system_roots), true)
+        Self::build(select_roots(system_roots), true, STALL_TIMEOUT)
     }
 
-    fn build(roots: RootCerts, https_only: bool) -> Self {
+    fn build(roots: RootCerts, https_only: bool, stall: Duration) -> Self {
         // `ring` compila sin CMake con el NDK de Android (aws-lc-rs no). Está
         // marcado como obsoleto solo porque no ofrece intercambio poscuántico.
         #[allow(deprecated)]
@@ -52,6 +72,8 @@ impl Http {
             .max_redirects(0)
             .timeout_global(Some(Duration::from_secs(600)))
             .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_per_read(Some(stall))
+            .timeout_per_write(Some(stall))
             .user_agent(concat!(
                 "EgTrans/",
                 env!("CARGO_PKG_VERSION"),
@@ -61,13 +83,23 @@ impl Http {
             .http_status_as_error(true)
             .build()
             .new_agent();
-        Self { agent, https_only }
+        Self {
+            agent,
+            https_only,
+            stall,
+        }
     }
 
     /// Solo para pruebas con servidores locales sin TLS.
     #[cfg(test)]
     pub(crate) fn plain_for_tests() -> Self {
-        Self::build(RootCerts::WebPki, false)
+        Self::build(RootCerts::WebPki, false, STALL_TIMEOUT)
+    }
+
+    /// Como [`Http::plain_for_tests`], con un límite de espera sin datos corto.
+    #[cfg(test)]
+    pub(crate) fn plain_with_stall_for_tests(stall: Duration) -> Self {
+        Self::build(RootCerts::WebPki, false, stall)
     }
 
     /// Hace la petición siguiendo las redirecciones de forma controlada.
@@ -76,14 +108,27 @@ impl Http {
         url: &str,
         method: Method<'_>,
         headers: &[(&str, &str)],
-        timeout: Option<Duration>,
+        timeout: Duration,
+        stall: Duration,
     ) -> Result<Response<Body>> {
+        // Cada llamada fija su tiempo máximo (el del agente se sustituiría por
+        // `None`, sin límite, si se dejara vacío), y las redirecciones comparten
+        // el mismo plazo en lugar de empezar de cero en cada salto.
+        let deadline = std::time::Instant::now() + timeout;
+        let stall = Some(stall);
         let mut current: Uri = url
             .parse()
             .map_err(|_| CoreError::data(format!("URL no válida: {url}")))?;
         self.check_scheme(&current)?;
         let mut send_headers = true;
         for _ in 0..=MAX_HOPS {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(CoreError::Network {
+                    msg: "timeout: global".into(),
+                });
+            }
+            let timeout = Some(left);
             let target = current.to_string();
             let active: &[(&str, &str)] = if send_headers { headers } else { &[] };
             let resp = match method {
@@ -93,6 +138,7 @@ impl Http {
                         .get(&target)
                         .config()
                         .timeout_global(timeout)
+                        .timeout_per_read(stall)
                         .build();
                     for (k, v) in active {
                         req = req.header(*k, *v);
@@ -105,6 +151,7 @@ impl Http {
                         .post(&target)
                         .config()
                         .timeout_global(timeout)
+                        .timeout_per_read(stall)
                         .build()
                         .header("Content-Type", "application/json");
                     for (k, v) in active {
@@ -152,10 +199,10 @@ impl Http {
     }
 
     pub fn get_string(&self, url: &str, timeout: Duration) -> Result<String> {
-        let mut resp = self.call(url, Method::Get, &[], Some(timeout))?;
+        let mut resp = self.call(url, Method::Get, &[], timeout, self.stall)?;
         resp.body_mut()
             .with_config()
-            .limit(64 * 1024 * 1024)
+            .limit(RT_MAX_BYTES)
             .read_to_string()
             .map_err(CoreError::from)
     }
@@ -167,7 +214,7 @@ impl Http {
         timeout: Duration,
         max_bytes: u64,
     ) -> Result<String> {
-        let mut resp = self.call(url, Method::Get, &[], Some(timeout))?;
+        let mut resp = self.call(url, Method::Get, &[], timeout, self.stall)?;
         resp.body_mut()
             .with_config()
             .limit(max_bytes)
@@ -183,7 +230,7 @@ impl Http {
         dest: &mut impl Write,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<u64> {
-        let mut resp = self.call(url, Method::Get, headers, None)?;
+        let mut resp = self.call(url, Method::Get, headers, DOWNLOAD_TIMEOUT, self.stall * 2)?;
         let total = resp
             .headers()
             .get("content-length")
@@ -198,7 +245,11 @@ impl Http {
         let mut buf = vec![0u8; 256 * 1024];
         let mut done = 0u64;
         loop {
-            let n = reader.read(&mut buf)?;
+            // Un corte o un límite de tiempo al leer es de red (se reintenta);
+            // solo los fallos al escribir en el disco son de almacenamiento.
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| CoreError::Network { msg: e.to_string() })?;
             if n == 0 {
                 break;
             }
@@ -211,8 +262,10 @@ impl Http {
 
     pub fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<serde_json::Value> {
         let body = self
-            .call(url, Method::Get, headers, None)?
+            .call(url, Method::Get, headers, API_TIMEOUT, self.stall)?
             .body_mut()
+            .with_config()
+            .limit(API_MAX_BYTES)
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
@@ -226,7 +279,7 @@ impl Http {
         max_bytes: u64,
     ) -> Result<serde_json::Value> {
         let body = self
-            .call(url, Method::Get, &[], Some(timeout))?
+            .call(url, Method::Get, &[], timeout, self.stall)?
             .body_mut()
             .with_config()
             .limit(max_bytes)
@@ -242,8 +295,10 @@ impl Http {
     ) -> Result<serde_json::Value> {
         let text = body.to_string();
         let body = self
-            .call(url, Method::Post(&text), headers, None)?
+            .call(url, Method::Post(&text), headers, API_TIMEOUT, self.stall)?
             .body_mut()
+            .with_config()
+            .limit(API_MAX_BYTES)
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
@@ -490,6 +545,128 @@ mod tests {
         let http = Http::plain_for_tests();
         let err = http.get_string(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(5));
         assert!(matches!(err, Err(CoreError::Network { .. })), "{err:?}");
+    }
+
+    #[test]
+    fn get_string_rejects_bodies_over_the_realtime_limit() {
+        let big = "x".repeat(RT_MAX_BYTES as usize + 1);
+        let (port, _rx) = server(1, move |_| ok(&big));
+        let http = Http::plain_for_tests();
+        let r = http.get_string(
+            &format!("http://127.0.0.1:{port}/"),
+            Duration::from_secs(20),
+        );
+        assert!(r.is_err(), "aceptó {} bytes", RT_MAX_BYTES + 1);
+    }
+
+    #[test]
+    fn redirects_share_one_deadline() {
+        let (port, _rx) = server(MAX_HOPS + 1, |_| {
+            thread::sleep(Duration::from_millis(600));
+            redirect("/otra")
+        });
+        let http = Http::plain_for_tests();
+        let t0 = std::time::Instant::now();
+        let r = http.get_string(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(1));
+        assert!(r.is_err());
+        assert!(
+            t0.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn api_answers_have_a_size_limit() {
+        let big = format!("\"{}\"", "x".repeat(API_MAX_BYTES as usize + 1));
+        let (port, _rx) = server(1, move |_| ok(&big));
+        let http = Http::plain_for_tests();
+        assert!(
+            http.get_json(&format!("http://127.0.0.1:{port}/"), &[])
+                .is_err()
+        );
+    }
+
+    /// Servidor que manda las cabeceras y parte del cuerpo y después se calla.
+    fn stalling_server() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut b = [0u8; 4096];
+            let _ = s.read(&mut b);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{")
+                .unwrap();
+            thread::sleep(Duration::from_secs(30));
+        });
+        port
+    }
+
+    fn finishes_within<T: Send + 'static>(
+        f: impl FnOnce() -> T + Send + 'static,
+        secs: u64,
+    ) -> Option<T> {
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(secs)).ok()
+    }
+
+    #[test]
+    fn post_json_gives_up_when_the_server_stalls() {
+        let port = stalling_server();
+        let http = Http::plain_with_stall_for_tests(Duration::from_secs(1));
+        let r = finishes_within(
+            move || {
+                http.post_json(
+                    &format!("http://127.0.0.1:{port}/x"),
+                    &[],
+                    &serde_json::json!({}),
+                )
+                .is_err()
+            },
+            8,
+        );
+        assert_eq!(r, Some(true), "post_json se quedó colgada");
+    }
+
+    #[test]
+    fn get_json_gives_up_when_the_server_stalls() {
+        let port = stalling_server();
+        let http = Http::plain_with_stall_for_tests(Duration::from_secs(1));
+        let r = finishes_within(
+            move || {
+                http.get_json(&format!("http://127.0.0.1:{port}/x"), &[])
+                    .is_err()
+            },
+            8,
+        );
+        assert_eq!(r, Some(true), "get_json se quedó colgada");
+    }
+
+    #[test]
+    fn download_gives_up_when_the_server_stalls() {
+        let port = stalling_server();
+        let http = Http::plain_with_stall_for_tests(Duration::from_secs(1));
+        let r = finishes_within(
+            move || {
+                let mut out = Vec::new();
+                // Un corte de la conexión es un error de red (se reintenta), no
+                // de almacenamiento.
+                matches!(
+                    http.download(
+                        &format!("http://127.0.0.1:{port}/x"),
+                        &[],
+                        &mut out,
+                        |_, _| {},
+                    ),
+                    Err(CoreError::Network { .. })
+                )
+            },
+            8,
+        );
+        assert_eq!(r, Some(true), "la descarga se quedó colgada");
     }
 
     #[test]

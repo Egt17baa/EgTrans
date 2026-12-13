@@ -285,7 +285,7 @@ pub const FEEDS: &[FeedDef] = &[
         requires_nap_key: false,
         // 1: metro (L6, L7, L8, L12); 2: trenes S y R. Sin cremalleras, funiculares ni autobuses.
         route_types: &[1, 2],
-        attribution: "Origen de los datos: Ferrocarrils de la Generalitat de Catalunya (FGC), CC BY 4.0",
+        attribution: "Origen de los datos: Ferrocarrils de la Generalitat de Catalunya (FGC), CC BY 4.0 · datos modificados por EgTrans",
         license: "CC BY 4.0",
     },
 ];
