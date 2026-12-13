@@ -257,11 +257,24 @@ impl Http {
                 self.stall * 2,
             )
         };
+        // Sin compresión: el rango cuenta los bytes tal como llegan, y un zip
+        // no gana nada con gzip.
+        let plain = [("Accept-Encoding", "identity")];
+        let whole = || -> Result<Response<Body>> {
+            let resp = get(&plain)?;
+            if resp.status().as_u16() == 200 {
+                Ok(resp)
+            } else {
+                Err(CoreError::Network {
+                    msg: UNEXPECTED.into(),
+                })
+            }
+        };
         let (mut resp, offset) = match resume.filter(|r| r.offset > 0) {
-            None => (get(&[])?, 0),
+            None => (whole()?, 0),
             Some(r) => {
                 let range = format!("bytes={}-", r.offset);
-                let mut public = vec![("Range", range.as_str())];
+                let mut public = vec![plain[0], ("Range", range.as_str())];
                 if let Some(v) = r.validator {
                     public.push(("If-Range", v));
                 }
@@ -271,14 +284,19 @@ impl Http {
                             (resp, r.offset)
                         } else {
                             drop(resp);
-                            (get(&[])?, 0)
+                            (whole()?, 0)
                         }
                     }
-                    Ok(resp) => (resp, 0),
-                    // El fichero ha cambiado de tamaño: se pide entero.
-                    Err(CoreError::Network { msg }) if msg.ends_with("(HTTP 416)") => {
-                        (get(&[])?, 0)
+                    Ok(resp) if resp.status().as_u16() == 200 => (resp, 0),
+                    // Cualquier otra respuesta (un 304, por ejemplo) no es el
+                    // fichero: se deja lo descargado como está.
+                    Ok(_) => {
+                        return Err(CoreError::Network {
+                            msg: UNEXPECTED.into(),
+                        });
                     }
+                    // El fichero ha cambiado de tamaño: se pide entero.
+                    Err(CoreError::Network { msg }) if msg.ends_with("(HTTP 416)") => (whole()?, 0),
                     Err(e) => return Err(e),
                 }
             }
@@ -294,7 +312,11 @@ impl Http {
             .unwrap_or(0);
         let start = Start {
             offset,
-            total: if length > 0 { offset + length } else { 0 },
+            total: if length > 0 {
+                offset.saturating_add(length)
+            } else {
+                0
+            },
             etag: header("etag").filter(|v| v.len() <= MAX_VALIDATOR),
             last_modified: header("last-modified").filter(|v| v.len() <= MAX_VALIDATOR),
         };
@@ -308,7 +330,8 @@ impl Http {
         let mut done = offset;
         loop {
             if cancelled() {
-                dest.flush()?;
+                // Cancelar gana a un fallo al guardar lo que quedaba en el búfer.
+                let _ = dest.flush();
                 return Err(CoreError::Cancelled);
             }
             // Un corte o un límite de tiempo al leer es de red (se reintenta);
@@ -316,6 +339,10 @@ impl Http {
             let n = match reader.read(&mut buf) {
                 Ok(n) => n,
                 Err(e) => {
+                    if cancelled() {
+                        let _ = dest.flush();
+                        return Err(CoreError::Cancelled);
+                    }
                     dest.flush()?;
                     return Err(CoreError::from_network_io(&e));
                 }
@@ -376,6 +403,8 @@ impl Http {
 }
 
 /// Tamaño máximo de un feed descargado.
+/// Respuesta que no es ni el fichero entero ni el trozo pedido.
+const UNEXPECTED: &str = "la fuente de datos ha enviado una respuesta no válida";
 const MAX_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024;
 /// Largo máximo de un ETag o un Last-Modified que se guarda para continuar.
 const MAX_VALIDATOR: usize = 256;

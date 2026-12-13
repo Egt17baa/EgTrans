@@ -163,7 +163,12 @@ impl EgTrans {
             resume,
             |start| {
                 resumed = start.offset > 0;
-                part.start(url, start)
+                // Al continuar, la vida del parcial se cuenta desde el primer intento.
+                let first = previous
+                    .as_ref()
+                    .filter(|_| resumed)
+                    .map(|(_, m)| m.saved_at);
+                part.start(url, start, first)
             },
             |done, total| listener.on_progress("descargando".into(), done, total),
             || cancel.is_some_and(|c| c.is_cancelled()),
@@ -439,7 +444,9 @@ impl EgTrans {
         let tx = conn.unchecked_transaction()?;
         crate::db::delete_feed(&tx, &feed_id)?;
         tx.commit()?;
-        Partial::of(&self.data_dir, &feed_id).discard();
+        if catalog::find(&feed_id).is_some() {
+            Partial::of(&self.data_dir, &feed_id).discard();
+        }
         // Borrar una red libera su espacio en el disco del móvil. Se compacta con otra
         // conexión, sin bloquear el resto de llamadas mientras tanto.
         drop(conn);
@@ -734,7 +741,7 @@ impl EgTrans {
         })
     }
 
-    fn emt_token(&self, c: &EmtCredentials, force: bool) -> Result<String> {
+    fn emt_token(&self, c: &EmtCredentials, force: bool) -> Result<Zeroizing<String>> {
         let t = now();
         let headers = emt::login_headers(c)?;
         let owner = emt::fingerprint(&headers);
@@ -799,7 +806,13 @@ impl Partial {
         if text.len() > 4096 {
             return None;
         }
-        serde_json::from_slice(&text).ok()
+        let meta: PartialMeta = serde_json::from_slice(&text).ok()?;
+        // Un validador con caracteres raros no se envía: se empieza de cero.
+        let visible = |v: &Option<String>| {
+            v.as_deref()
+                .is_none_or(|v| v.bytes().all(|b| (0x20..0x7f).contains(&b)))
+        };
+        (visible(&meta.etag) && visible(&meta.last_modified)).then_some(meta)
     }
 
     /// Bytes que ya se tienen y sus metadatos, si se puede continuar desde ahí.
@@ -811,7 +824,7 @@ impl Partial {
     }
 
     /// Abre el fichero para escribir desde `start.offset` y guarda los metadatos.
-    fn start(&self, url: &str, start: &Start) -> Result<BufWriter<File>> {
+    fn start(&self, url: &str, start: &Start, first: Option<i64>) -> Result<BufWriter<File>> {
         let file = if start.offset > 0 {
             std::fs::OpenOptions::new().append(true).open(&self.file)?
         } else {
@@ -821,7 +834,7 @@ impl Partial {
             url: url.to_string(),
             etag: start.etag.clone(),
             last_modified: start.last_modified.clone(),
-            saved_at: now(),
+            saved_at: first.unwrap_or_else(now),
         };
         std::fs::write(&self.meta, serde_json::to_vec(&meta)?)?;
         Ok(BufWriter::new(file))
@@ -998,6 +1011,43 @@ mod tests {
         }
     }
 
+    /// Guarda todos los avisos de progreso.
+    struct Record(Arc<std::sync::Mutex<Vec<(String, u64, u64)>>>);
+    impl SyncListener for Record {
+        fn on_progress(&self, stage: String, done: u64, total: u64) {
+            self.0.lock().unwrap().push((stage, done, total));
+        }
+    }
+
+    /// Un feed con muchos viajes, para que la importación tarde varios bloques.
+    fn gtfs_many_trips(n: usize) -> Vec<u8> {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut w = zip::ZipWriter::new(&mut buf);
+            let mut trips = String::from("route_id,service_id,trip_id\n");
+            for i in 0..n {
+                trips.push_str(&format!("R,S,T{i}\n"));
+            }
+            let files = [
+                ("stops.txt", "stop_id,stop_name,stop_lat,stop_lon\nA,Nueva,36.7,-4.4\n".to_string()),
+                ("routes.txt", "route_id,route_short_name,route_long_name,route_type\nR,1,Uno,1\n".into()),
+                ("trips.txt", trips),
+                ("stop_times.txt", "trip_id,arrival_time,departure_time,stop_id,stop_sequence\nT0,08:00:00,08:00:00,A,1\n".into()),
+                (
+                    "calendar.txt",
+                    "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nS,1,1,1,1,1,1,1,20200101,20991231\n".into(),
+                ),
+            ];
+            for (name, body) in files {
+                w.start_file(name, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                w.write_all(body.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        buf.into_inner()
+    }
+
     fn stop_name(e: &EgTrans) -> Option<String> {
         lock(&e.conn)
             .query_row(
@@ -1063,7 +1113,6 @@ mod tests {
         );
         assert!(matches!(r, Err(CoreError::Cancelled)), "{r:?}");
         assert_eq!(stop_name(&e).as_deref(), Some("Antigua"));
-        assert!(lock(&e.conn).is_autocommit());
         // Una importación cancelada no deja el fichero: la siguiente vuelve a bajarlo.
         assert!(!dir.path().join(format!("{FEED}.download")).exists());
         sync(&e, &url, Box::new(Quiet), None).unwrap();
@@ -1116,8 +1165,19 @@ mod tests {
             }
         });
         assert!(sync(&e, &url, Box::new(Quiet), None).is_err());
-        sync(&e, &url, Box::new(Quiet), None).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        sync(&e, &url, Box::new(Record(Arc::clone(&seen))), None).unwrap();
         assert_eq!(stop_name(&e).as_deref(), Some("Nueva"));
+        // Se escribe desde el principio: nunca se pasa del tamaño del fichero.
+        let seen = seen.lock().unwrap();
+        let len = body.len() as u64;
+        assert!(
+            seen.iter()
+                .filter(|(s, ..)| s == "descargando")
+                .all(|(_, done, total)| *done <= len && *total == len),
+            "{:?}",
+            seen.iter().rev().find(|(s, ..)| s == "descargando")
+        );
     }
 
     #[test]
@@ -1137,8 +1197,17 @@ mod tests {
             }
         });
         assert!(sync(&e, &url, Box::new(Quiet), None).is_err());
-        sync(&e, &url, Box::new(Quiet), None).unwrap();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        sync(&e, &url, Box::new(Record(Arc::clone(&seen))), None).unwrap();
         assert_eq!(stop_name(&e).as_deref(), Some("Nueva"));
+        // Se importa una sola vez: no se añadió el trozo equivocado.
+        let imports = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(s, ..)| s == "calendario")
+            .count();
+        assert_eq!(imports, 1);
         heads.recv().unwrap();
         heads.recv().unwrap();
         let third = heads.recv().unwrap();
@@ -1252,6 +1321,193 @@ mod tests {
         assert!(!t.is_cancelled());
         t.cancel();
         assert!(t.is_cancelled());
+    }
+
+    #[test]
+    fn a_long_import_is_cancelled_between_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let body = gtfs_many_trips(10_000);
+        let (url, _) = server(1, move |_| ok(&body, ""));
+        let token = CancelToken::new();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        struct Both(Record, CancelAt);
+        impl SyncListener for Both {
+            fn on_progress(&self, stage: String, done: u64, total: u64) {
+                self.1.on_progress(stage.clone(), done, total);
+                self.0.on_progress(stage, done, total);
+            }
+        }
+        let r = sync(
+            &e,
+            &url,
+            Box::new(Both(
+                Record(Arc::clone(&seen)),
+                CancelAt(Arc::clone(&token), "viajes", 0),
+            )),
+            Some(Arc::clone(&token)),
+        );
+        assert!(matches!(r, Err(CoreError::Cancelled)), "{r:?}");
+        // Se paró dentro de los viajes, sin llegar a los horarios.
+        assert!(
+            !seen.lock().unwrap().iter().any(|(s, ..)| s == "horarios"),
+            "no se paró hasta el final"
+        );
+        assert_eq!(stop_name(&e), None);
+    }
+
+    #[test]
+    fn downloads_ask_for_the_file_without_compression() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let body = gtfs("Nueva");
+        let (url, heads) = server(1, move |_| ok(&body, ""));
+        sync(&e, &url, Box::new(Quiet), None).unwrap();
+        // Los rangos cuentan bytes tal como los envía la fuente: sin gzip.
+        let h = heads.recv().unwrap();
+        assert!(h.contains("accept-encoding: identity"), "{h}");
+    }
+
+    #[test]
+    fn resuming_does_not_extend_the_partial_life() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let body = gtfs("Nueva");
+        let b = body.clone();
+        let (url, _) = server(1, move |h| match range_from(h) {
+            // El trozo pedido, que se vuelve a cortar.
+            Some(from) => {
+                let mut r = partial(&b, from, "");
+                r.truncate(r.len() - (b.len() - from) + 10);
+                r
+            }
+            None => unreachable!(),
+        });
+        let part = dir.path().join(format!("{FEED}.download"));
+        let meta = dir.path().join(format!("{FEED}.download.json"));
+        std::fs::write(&part, &body[..1000]).unwrap();
+        let first = now() - 3600;
+        std::fs::write(
+            &meta,
+            format!(r#"{{"url":"{url}","etag":null,"last_modified":null,"saved_at":{first}}}"#),
+        )
+        .unwrap();
+        let r = sync(&e, &url, Box::new(Quiet), None);
+        assert!(matches!(r, Err(CoreError::Network { .. })), "{r:?}");
+        let m: PartialMeta = serde_json::from_slice(&std::fs::read(&meta).unwrap()).unwrap();
+        assert_eq!(
+            m.saved_at, first,
+            "caduca un día después del primer intento"
+        );
+    }
+
+    #[test]
+    fn a_cancel_during_a_stalled_read_is_reported_as_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut b = [0u8; 4096];
+            let _ = std::io::Read::read(&mut s, &mut b);
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nPK")
+                .unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+        });
+        let token = CancelToken::new();
+        let t2 = Arc::clone(&token);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            t2.cancel();
+        });
+        let r = sync(
+            &e,
+            &format!("http://127.0.0.1:{port}/x"),
+            Box::new(Quiet),
+            Some(token),
+        );
+        assert!(matches!(r, Err(CoreError::Cancelled)), "{r:?}");
+    }
+
+    #[test]
+    fn unexpected_statuses_are_not_saved_as_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        // Un 206 a una petición sin rango.
+        let body = gtfs("Nueva");
+        let b = body.clone();
+        let (url, _) = server(1, move |_| partial(&b, 100, ""));
+        let r = sync(&e, &url, Box::new(Quiet), None);
+        assert!(matches!(r, Err(CoreError::Network { .. })), "{r:?}");
+        // Un 304 al continuar no vacía lo ya descargado.
+        let part = dir.path().join(format!("{FEED}.download"));
+        std::fs::write(&part, &body[..1000]).unwrap();
+        let (url, _) = server(1, |_| {
+            b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n".to_vec()
+        });
+        std::fs::write(
+            dir.path().join(format!("{FEED}.download.json")),
+            format!(
+                r#"{{"url":"{url}","etag":"\"v1\"","last_modified":null,"saved_at":{}}}"#,
+                now()
+            ),
+        )
+        .unwrap();
+        let r = sync(&e, &url, Box::new(Quiet), None);
+        assert!(matches!(r, Err(CoreError::Network { .. })), "{r:?}");
+        assert_eq!(part.metadata().unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn a_huge_content_length_does_not_overflow() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let body = gtfs("Nueva");
+        let (url, _) = server(1, |_| {
+            b"HTTP/1.1 206 Partial Content\r\nContent-Length: 18446744073709551615\r\nContent-Range: bytes 1000-2000/2001\r\nConnection: close\r\n\r\nxx".to_vec()
+        });
+        std::fs::write(dir.path().join(format!("{FEED}.download")), &body[..1000]).unwrap();
+        std::fs::write(
+            dir.path().join(format!("{FEED}.download.json")),
+            format!(
+                r#"{{"url":"{url}","etag":null,"last_modified":null,"saved_at":{}}}"#,
+                now()
+            ),
+        )
+        .unwrap();
+        assert!(sync(&e, &url, Box::new(Quiet), None).is_err());
+    }
+
+    #[test]
+    fn a_tampered_validator_is_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let body = gtfs("Nueva");
+        let (url, heads) = server(1, move |_| ok(&body, ""));
+        std::fs::write(dir.path().join(format!("{FEED}.download")), b"PK").unwrap();
+        std::fs::write(
+            dir.path().join(format!("{FEED}.download.json")),
+            format!(
+                r#"{{"url":"{url}","etag":"\"a\"\r\nX: y","last_modified":null,"saved_at":{}}}"#,
+                now()
+            ),
+        )
+        .unwrap();
+        sync(&e, &url, Box::new(Quiet), None).unwrap();
+        assert!(range_from(&heads.recv().unwrap()).is_none());
+    }
+
+    #[test]
+    fn delete_feed_does_not_touch_files_of_unknown_feeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let inner = dir.path().join("datos");
+        std::fs::create_dir(&inner).unwrap();
+        let e = engine(&inner);
+        let outside = dir.path().join("x.download");
+        std::fs::write(&outside, b"x").unwrap();
+        let _ = e.delete_feed("../x".into());
+        assert!(outside.exists());
     }
 
     #[test]

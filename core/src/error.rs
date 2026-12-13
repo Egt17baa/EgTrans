@@ -91,6 +91,18 @@ impl CoreError {
     /// Fallo al leer de la red: un tiempo agotado o un corte.
     pub(crate) fn from_network_io(e: &std::io::Error) -> Self {
         use std::io::ErrorKind::*;
+        // ureq envuelve sus propios errores de lectura en un `io::Error`.
+        if let Some(u) = e.get_ref().and_then(|i| i.downcast_ref::<ureq::Error>()) {
+            return match u {
+                ureq::Error::Timeout(_) | ureq::Error::BodyStalled => Self::Network {
+                    msg: NO_ANSWER.into(),
+                },
+                ureq::Error::BodyExceedsLimit(_) => {
+                    Self::data("la respuesta de la fuente de datos es demasiado grande")
+                }
+                _ => Self::Network { msg: CUT.into() },
+            };
+        }
         let msg = match e.kind() {
             TimedOut | WouldBlock => NO_ANSWER,
             _ => CUT,
@@ -146,6 +158,32 @@ mod tests {
             CoreError::Network { msg } => msg,
             other => panic!("se esperaba Network: {other:?}"),
         }
+    }
+
+    #[test]
+    fn read_errors_wrapped_by_ureq_are_classified() {
+        let wrap = |e: ureq::Error| io::Error::other(e);
+        assert_eq!(
+            net(CoreError::from_network_io(&wrap(ureq::Error::BodyStalled))),
+            NO_ANSWER
+        );
+        assert_eq!(
+            net(CoreError::from_network_io(&wrap(ureq::Error::Timeout(
+                ureq::Timeout::PerCall
+            )))),
+            NO_ANSWER
+        );
+        // Pasarse del límite no es un corte: el parcial se descarta.
+        assert!(matches!(
+            CoreError::from_network_io(&wrap(ureq::Error::BodyExceedsLimit(10))),
+            CoreError::Data { .. }
+        ));
+        assert_eq!(
+            net(CoreError::from_network_io(&io::Error::from(
+                io::ErrorKind::ConnectionReset
+            ))),
+            CUT
+        );
     }
 
     #[test]

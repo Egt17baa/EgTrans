@@ -111,16 +111,16 @@ pub struct TokenCache {
 
 impl TokenCache {
     /// Token vigente (con un minuto de margen) para esas credenciales.
-    pub fn get(&self, owner: &[u8; 32], now: i64) -> Option<String> {
+    pub fn get(&self, owner: &[u8; 32], now: i64) -> Option<Zeroizing<String>> {
         match &self.entry {
-            Some((tok, exp, o)) if o == owner && *exp > now + 60 => Some(tok.to_string()),
+            Some((tok, exp, o)) if o == owner && *exp > now + 60 => Some(tok.clone()),
             _ => None,
         }
     }
 
-    pub fn put(&mut self, owner: [u8; 32], token: String, ttl: i64, now: i64) {
+    pub fn put(&mut self, owner: [u8; 32], token: Zeroizing<String>, ttl: i64, now: i64) {
         let ttl = ttl.clamp(0, MAX_TOKEN_TTL);
-        self.entry = Some((Zeroizing::new(token), now + ttl, owner));
+        self.entry = Some((token, now + ttl, owner));
     }
 
     pub fn clear(&mut self) {
@@ -156,7 +156,7 @@ fn check_code(v: &Value) -> Result<()> {
 }
 
 /// Devuelve (token, segundos de validez).
-pub fn parse_login(v: &Value) -> Result<(String, i64)> {
+pub fn parse_login(v: &Value) -> Result<(Zeroizing<String>, i64)> {
     check_code(v)?;
     let d = v
         .get("data")
@@ -165,8 +165,8 @@ pub fn parse_login(v: &Value) -> Result<(String, i64)> {
     let token = d
         .get("accessToken")
         .and_then(Value::as_str)
-        .ok_or_else(|| CoreError::data("login EMT sin accessToken"))?
-        .to_string();
+        .ok_or_else(|| CoreError::data("login EMT sin accessToken"))?;
+    let token = Zeroizing::new(token.to_string());
     let ttl = d
         .get("tokenSecExpiration")
         .and_then(Value::as_i64)
@@ -233,7 +233,8 @@ mod tests {
     #[test]
     fn parses_login() {
         let v = json!({"code":"01","data":[{"accessToken":"abc","tokenSecExpiration":86399}]});
-        assert_eq!(parse_login(&v).unwrap(), ("abc".into(), 86399));
+        let (tok, ttl) = parse_login(&v).unwrap();
+        assert_eq!((tok.as_str(), ttl), ("abc", 86399));
         let bad = json!({"code":"92","description":"Error: User not found","data":[]});
         assert!(matches!(parse_login(&bad), Err(CoreError::Auth { .. })));
     }
@@ -300,8 +301,11 @@ mod tests {
         let b = fingerprint(&login_headers(&creds("a@b.es", "dos")).unwrap());
         assert_ne!(a, b);
         let mut cache = TokenCache::default();
-        cache.put(a, "tok".into(), 3600, 1000);
-        assert_eq!(cache.get(&a, 1000).as_deref(), Some("tok"));
+        cache.put(a, Zeroizing::new("tok".into()), 3600, 1000);
+        assert_eq!(
+            cache.get(&a, 1000).as_deref().map(String::as_str),
+            Some("tok")
+        );
         assert_eq!(
             cache.get(&b, 1000),
             None,
@@ -320,7 +324,7 @@ mod tests {
     fn token_ttl_is_capped() {
         let a = [7u8; 32];
         let mut cache = TokenCache::default();
-        cache.put(a, "tok".into(), 10 * 365 * 24 * 3600, 0);
+        cache.put(a, Zeroizing::new("tok".into()), 10 * 365 * 24 * 3600, 0);
         assert!(cache.get(&a, MAX_TOKEN_TTL - 61).is_some());
         assert!(cache.get(&a, MAX_TOKEN_TTL).is_none());
     }
