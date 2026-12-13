@@ -196,7 +196,9 @@ fn route_ids_for_line(conn: &Connection, feed: &str, line_id: &str) -> Result<Ve
         .map(|r| r.route_id)
         .collect();
     if ids.is_empty() {
-        return Err(CoreError::not_found("esa línea ya no está en los horarios descargados"));
+        return Err(CoreError::not_found(
+            "esa línea ya no está en los horarios descargados",
+        ));
     }
     Ok(ids)
 }

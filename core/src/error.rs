@@ -58,22 +58,24 @@ impl From<std::io::Error> for CoreError {
         Self::Storage { msg: msg.into() }
     }
 }
+// Lo que falla al leer el zip descargado (CRC, fichero cortado, límites) es
+// un problema de los datos de la fuente, no del almacenamiento del móvil.
 impl From<csv::Error> for CoreError {
     fn from(e: csv::Error) -> Self {
-        match e.into_kind() {
-            csv::ErrorKind::Io(io) => io.into(),
-            _ => Self::data(BAD_FORMAT),
+        if let csv::ErrorKind::Io(io) = e.kind() {
+            if let Some(limit) = io
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<crate::import::FeedLimit>())
+            {
+                return Self::data(limit.0);
+            }
         }
+        Self::data(BAD_FORMAT)
     }
 }
 impl From<zip::result::ZipError> for CoreError {
-    fn from(e: zip::result::ZipError) -> Self {
-        match e {
-            zip::result::ZipError::Io(io) if io.kind() != std::io::ErrorKind::InvalidData => {
-                io.into()
-            }
-            _ => Self::data(BAD_FORMAT),
-        }
+    fn from(_: zip::result::ZipError) -> Self {
+        Self::data(BAD_FORMAT)
     }
 }
 impl From<serde_json::Error> for CoreError {

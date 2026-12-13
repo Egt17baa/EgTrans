@@ -8,9 +8,11 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use rusqlite::{Connection, params};
 
+use crate::cancel::{self, CancelToken};
 use crate::error::{CoreError, Result};
 use crate::text::{normalize, pretty_name};
 use crate::timeutil::{
@@ -35,6 +37,8 @@ pub struct ImportStats {
     pub trips: u64,
     pub stop_times: u64,
     pub approximate_calendar: bool,
+    /// Filas de la fuente que no se han importado por no ser válidas.
+    pub skipped_rows: u64,
 }
 
 /// Límites frente a feeds manipulados. Los feeds reales quedan muy por debajo:
@@ -60,6 +64,39 @@ const CSV_BUFFER: usize = 64 * 1024;
 /// Largo máximo de los nombres que se guardan (paradas, líneas, destinos).
 pub(crate) const MAX_NAME_CHARS: usize = 200;
 
+/// Límite frente a feeds manipulados, con su mensaje para el usuario.
+#[derive(Debug)]
+pub(crate) struct FeedLimit(pub &'static str);
+
+impl std::fmt::Display for FeedLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for FeedLimit {}
+
+/// Estado compartido por todos los ficheros de una importación.
+#[derive(Default)]
+struct Shared {
+    /// Bytes descomprimidos leídos de todo el zip.
+    zip_read: Cell<u64>,
+    /// Filas que se han dejado fuera por no ser válidas.
+    skipped: Cell<u64>,
+    /// Filas leídas, para mirar la cancelación de vez en cuando.
+    rows: Cell<u64>,
+    cancel: Option<Arc<CancelToken>>,
+}
+
+impl Shared {
+    fn skip(&self) {
+        self.skipped.set(self.skipped.get() + 1);
+    }
+}
+
+/// Cada cuántas filas se mira si se ha cancelado.
+const CANCEL_EVERY: u64 = 4096;
+
 /// Lector que corta un fichero del zip demasiado grande o una fila demasiado
 /// larga antes de que el lector CSV la acumule en memoria.
 struct Guarded<R> {
@@ -68,8 +105,7 @@ struct Guarded<R> {
     since_record: Rc<Cell<u64>>,
     /// Bytes descomprimidos leídos en total de este fichero.
     total: u64,
-    /// Bytes descomprimidos leídos de todo el zip.
-    zip_read: Rc<Cell<u64>>,
+    shared: Rc<Shared>,
     entry_limit: u64,
     zip_limit: u64,
 }
@@ -80,15 +116,17 @@ impl<R: Read> Read for Guarded<R> {
         self.total += n as u64;
         let since = self.since_record.get() + n as u64;
         self.since_record.set(since);
-        let zip_read = self.zip_read.get() + n as u64;
-        self.zip_read.set(zip_read);
+        let zip_read = self.shared.zip_read.get() + n as u64;
+        self.shared.zip_read.set(zip_read);
         if self.total > self.entry_limit || zip_read > self.zip_limit {
-            return Err(std::io::Error::other("el feed es demasiado grande"));
+            return Err(std::io::Error::other(FeedLimit(
+                "el feed es demasiado grande",
+            )));
         }
         if since > MAX_RECORD_BYTES + CSV_BUFFER as u64 {
-            return Err(std::io::Error::other(
+            return Err(std::io::Error::other(FeedLimit(
                 "una fila del feed es demasiado larga",
-            ));
+            )));
         }
         Ok(n)
     }
@@ -100,18 +138,19 @@ struct Table<R: Read> {
     cols: HashMap<String, usize>,
     rec: csv::StringRecord,
     since_record: Rc<Cell<u64>>,
+    shared: Rc<Shared>,
     /// Columnas con identificadores.
     ids: Vec<usize>,
 }
 
 impl<R: Read> Table<R> {
-    fn new(r: R, zip_read: &Rc<Cell<u64>>) -> Result<Self> {
+    fn new(r: R, shared: &Rc<Shared>) -> Result<Self> {
         let since_record = Rc::new(Cell::new(0));
         let guarded = Guarded {
             inner: r,
             since_record: Rc::clone(&since_record),
             total: 0,
-            zip_read: Rc::clone(zip_read),
+            shared: Rc::clone(shared),
             entry_limit: MAX_ENTRY_BYTES,
             zip_limit: MAX_ZIP_BYTES,
         };
@@ -136,6 +175,7 @@ impl<R: Read> Table<R> {
             cols,
             rec: csv::StringRecord::new(),
             since_record,
+            shared: Rc::clone(shared),
             ids,
         })
     }
@@ -148,6 +188,11 @@ impl<R: Read> Table<R> {
                 return Ok(false);
             }
             self.since_record.set(0);
+            let rows = self.shared.rows.get() + 1;
+            self.shared.rows.set(rows);
+            if rows % CANCEL_EVERY == 0 {
+                cancel::check(self.shared.cancel.as_ref())?;
+            }
             let fields_ok = self.rec.iter().all(|f| f.len() <= MAX_FIELD_BYTES);
             let ids_ok = self
                 .ids
@@ -156,6 +201,7 @@ impl<R: Read> Table<R> {
             if fields_ok && ids_ok {
                 return Ok(true);
             }
+            self.shared.skip();
         }
     }
 
@@ -272,7 +318,7 @@ impl Calendar {
 /// Fechas activas por servicio dentro de [start, end].
 fn read_calendar<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
-    zip_read: &Rc<Cell<u64>>,
+    shared: &Rc<Shared>,
     start: Date,
     end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
@@ -281,7 +327,7 @@ fn read_calendar<R: Read + Seek>(
     let too_big = || CoreError::data("el calendario del feed tiene demasiadas filas");
 
     if let Some(f) = open_entry(zip, "calendar.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (sid, sd, ed) = (t.idx("service_id"), t.idx("start_date"), t.idx("end_date"));
         let days = [
             "monday",
@@ -309,7 +355,7 @@ fn read_calendar<R: Read + Seek>(
         }
     }
     if let Some(f) = open_entry(zip, "calendar_dates.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (sid, dt, ex) = (t.idx("service_id"), t.idx("date"), t.idx("exception_type"));
         let mut rows = 0usize;
         while t.next()? {
@@ -426,6 +472,7 @@ pub fn import_zip_then<R: Read + Seek>(
         progress,
         &[],
         before_commit,
+        None,
     )
 }
 
@@ -446,15 +493,19 @@ pub fn import_zip_filtered<R: Read + Seek>(
     progress: &dyn Progress,
     route_types: &[i64],
     before_commit: &dyn Fn(&Connection) -> Result<()>,
+    cancel: Option<Arc<CancelToken>>,
 ) -> Result<ImportStats> {
     let mut zip = zip::ZipArchive::new(reader)?;
     let start = add_days(today, -1);
     let end = add_days(today, i64::from(days_ahead.clamp(1, MAX_DAYS_AHEAD)));
-    let zip_read: &Rc<Cell<u64>> = &Rc::new(Cell::new(0));
+    let shared = &Rc::new(Shared {
+        cancel,
+        ..Shared::default()
+    });
     let mut stats = ImportStats::default();
 
     progress.report("calendario", 0, 1);
-    let (services, approx) = read_calendar(&mut zip, zip_read, start, end)?;
+    let (services, approx) = read_calendar(&mut zip, shared, start, end)?;
     stats.approximate_calendar = approx;
 
     let tx = conn.transaction()?;
@@ -473,7 +524,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
 
     progress.report("paradas", 0, 1);
     if let Some(f) = open_entry(&mut zip, "stops.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (id, code, name, lat, lon, parent, lt) = (
             t.idx("stop_id"),
             t.idx("stop_code"),
@@ -509,7 +560,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     progress.report("líneas", 0, 1);
     let mut kept_routes: HashSet<String> = HashSet::new();
     if let Some(f) = open_entry(&mut zip, "routes.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (id, sn, ln, rt, c, tc) = (
             t.idx("route_id"),
             t.idx("route_short_name"),
@@ -558,7 +609,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     progress.report("viajes", 0, 1);
     let mut kept: HashSet<String> = HashSet::new();
     if let Some(f) = open_entry(&mut zip, "trips.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (rid, sid, tid, hs, sn) = (
             t.idx("route_id"),
             t.idx("service_id"),
@@ -594,7 +645,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
 
     if let Some(f) = open_entry(&mut zip, "stop_times.txt")? {
         let total = f.size();
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (tid, arr, dep, sid, seq) = (
             t.idx("trip_id"),
             t.idx("arrival_time"),
@@ -618,9 +669,11 @@ pub fn import_zip_filtered<R: Read + Seek>(
             let a = parse_gtfs_time(t.get(arr));
             let d = parse_gtfs_time(t.get(dep));
             let (Some(a), Some(d)) = (a.or(d), d.or(a)) else {
+                shared.skip();
                 continue;
             };
             let Ok(s) = t.get(seq).parse::<i64>() else {
+                shared.skip();
                 continue;
             };
             ins.execute(params![feed, trip, s, t.get(sid), a, d])?;
@@ -635,7 +688,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     }
 
     if let Some(f) = open_entry(&mut zip, "frequencies.txt")? {
-        let mut t = Table::new(f, zip_read)?;
+        let mut t = Table::new(f, shared)?;
         let (tid, st, et, hw) = (
             t.idx("trip_id"),
             t.idx("start_time"),
@@ -652,6 +705,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
                 parse_gtfs_time(t.get(et)),
                 t.get(hw).parse::<i64>(),
             ) else {
+                shared.skip();
                 continue;
             };
             // Frecuencias razonables: entre 30 s y un día, y un intervalo que avanza.
@@ -664,13 +718,16 @@ pub fn import_zip_filtered<R: Read + Seek>(
     drop_informative_frequencies(&tx, feed)?;
 
     tx.execute(
-        "INSERT OR REPLACE INTO feeds(feed, imported_at, window_start, window_end, approx_calendar) VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx],
+        "INSERT OR REPLACE INTO feeds(feed, imported_at, window_start, window_end, approx_calendar, skipped_rows) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![feed, now_epoch(), date_to_int(start), date_to_int(end), approx, shared.skipped.get() as i64],
     )?;
     progress.report("guardando", 0, 1);
     crate::db::build_stop_routes(&tx, feed)?;
     before_commit(&tx)?;
+    // Último momento para cancelar: después ya se han sustituido los horarios.
+    cancel::check(shared.cancel.as_ref())?;
     tx.commit()?;
+    stats.skipped_rows = shared.skipped.get();
     Ok(stats)
 }
 
@@ -838,12 +895,12 @@ fn drop_informative_frequencies(conn: &Connection, feed: &str) -> Result<()> {
 mod guard_tests {
     use super::*;
 
-    fn guarded(data: &'static [u8], zip_read: &Rc<Cell<u64>>) -> Guarded<&'static [u8]> {
+    fn guarded(data: &'static [u8], shared: &Rc<Shared>) -> Guarded<&'static [u8]> {
         Guarded {
             inner: data,
             since_record: Rc::new(Cell::new(0)),
             total: 0,
-            zip_read: Rc::clone(zip_read),
+            shared: Rc::clone(shared),
             entry_limit: 100,
             zip_limit: 150,
         }
@@ -851,19 +908,13 @@ mod guard_tests {
 
     #[test]
     fn the_whole_zip_shares_one_size_limit() {
-        let zip_read = Rc::new(Cell::new(0));
+        let shared = Rc::new(Shared::default());
         let mut buf = Vec::new();
-        guarded(&[b'a'; 90], &zip_read)
-            .read_to_end(&mut buf)
-            .unwrap();
+        guarded(&[b'a'; 90], &shared).read_to_end(&mut buf).unwrap();
         // Cada fichero cabe en su límite, pero los dos juntos no.
+        assert!(guarded(&[b'b'; 90], &shared).read_to_end(&mut buf).is_err());
         assert!(
-            guarded(&[b'b'; 90], &zip_read)
-                .read_to_end(&mut buf)
-                .is_err()
-        );
-        assert!(
-            guarded(&[b'c'; 101], &Rc::new(Cell::new(0)))
+            guarded(&[b'c'; 101], &Rc::new(Shared::default()))
                 .read_to_end(&mut buf)
                 .is_err()
         );

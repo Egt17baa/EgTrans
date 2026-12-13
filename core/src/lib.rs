@@ -8,6 +8,7 @@
 
 uniffi::setup_scaffolding!();
 
+pub mod cancel;
 pub mod catalog;
 pub mod crtm;
 pub mod db;
@@ -26,6 +27,7 @@ pub mod realtime;
 pub mod text;
 pub mod timeutil;
 
+pub use cancel::CancelToken;
 pub use catalog::{FeedInfo, RealtimeKind, TransportMode};
 pub use crtm::CrtmArrival;
 pub use emt::{BusArrival, EmtCredentials};

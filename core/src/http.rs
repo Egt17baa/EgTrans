@@ -111,6 +111,20 @@ impl Http {
         timeout: Duration,
         stall: Duration,
     ) -> Result<Response<Body>> {
+        self.call_with(url, method, headers, &[], timeout, stall)
+    }
+
+    /// Como [`Self::call`]; `public` son cabeceras sin secretos (un rango) que
+    /// se mandan también después de una redirección a otro sitio.
+    fn call_with(
+        &self,
+        url: &str,
+        method: Method<'_>,
+        headers: &[(&str, &str)],
+        public: &[(&str, &str)],
+        timeout: Duration,
+        stall: Duration,
+    ) -> Result<Response<Body>> {
         // Cada llamada fija su tiempo máximo (el del agente se sustituiría por
         // `None`, sin límite, si se dejara vacío), y las redirecciones comparten
         // el mismo plazo en lugar de empezar de cero en cada salto.
@@ -140,7 +154,7 @@ impl Http {
                         .timeout_global(timeout)
                         .timeout_per_read(stall)
                         .build();
-                    for (k, v) in active {
+                    for (k, v) in active.iter().chain(public) {
                         req = req.header(*k, *v);
                     }
                     req.call()?
@@ -220,41 +234,100 @@ impl Http {
             .map_err(CoreError::from)
     }
 
-    /// Descarga a fichero informando del progreso (bytes, total).
-    pub fn download(
+    /// Descarga a un fichero informando del progreso (bytes, total). Con
+    /// `resume`, pide solo lo que falta; si la fuente no lo admite, o responde
+    /// con un rango que no es el pedido, se descarga entero. `open` recibe desde
+    /// qué byte se escribe (0 o el pedido) y devuelve dónde escribir.
+    pub fn download<W: Write>(
         &self,
         url: &str,
         headers: &[(&str, &str)],
-        dest: &mut impl Write,
+        resume: Option<Resume<'_>>,
+        open: impl FnOnce(&Start) -> Result<W>,
         mut progress: impl FnMut(u64, u64),
+        cancelled: impl Fn() -> bool,
     ) -> Result<u64> {
-        let mut resp = self.call(url, Method::Get, headers, DOWNLOAD_TIMEOUT, self.stall * 2)?;
-        let total = resp
-            .headers()
-            .get("content-length")
-            .and_then(|v| v.to_str().ok())
+        let get = |public: &[(&str, &str)]| {
+            self.call_with(
+                url,
+                Method::Get,
+                headers,
+                public,
+                DOWNLOAD_TIMEOUT,
+                self.stall * 2,
+            )
+        };
+        let (mut resp, offset) = match resume.filter(|r| r.offset > 0) {
+            None => (get(&[])?, 0),
+            Some(r) => {
+                let range = format!("bytes={}-", r.offset);
+                let mut public = vec![("Range", range.as_str())];
+                if let Some(v) = r.validator {
+                    public.push(("If-Range", v));
+                }
+                match get(&public) {
+                    Ok(resp) if resp.status().as_u16() == 206 => {
+                        if content_range_start(&resp) == Some(r.offset) {
+                            (resp, r.offset)
+                        } else {
+                            drop(resp);
+                            (get(&[])?, 0)
+                        }
+                    }
+                    Ok(resp) => (resp, 0),
+                    // El fichero ha cambiado de tamaño: se pide entero.
+                    Err(CoreError::Network { msg }) if msg.ends_with("(HTTP 416)") => {
+                        (get(&[])?, 0)
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        };
+        let header = |name: &str| {
+            resp.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+        };
+        let length: u64 = header("content-length")
             .and_then(|v| v.parse().ok())
             .unwrap_or(0);
+        let start = Start {
+            offset,
+            total: if length > 0 { offset + length } else { 0 },
+            etag: header("etag").filter(|v| v.len() <= MAX_VALIDATOR),
+            last_modified: header("last-modified").filter(|v| v.len() <= MAX_VALIDATOR),
+        };
+        let mut dest = open(&start)?;
         let mut reader = resp
             .body_mut()
             .with_config()
-            .limit(2 * 1024 * 1024 * 1024)
+            .limit(MAX_DOWNLOAD.saturating_sub(offset))
             .reader();
         let mut buf = vec![0u8; 256 * 1024];
-        let mut done = 0u64;
+        let mut done = offset;
         loop {
+            if cancelled() {
+                dest.flush()?;
+                return Err(CoreError::Cancelled);
+            }
             // Un corte o un límite de tiempo al leer es de red (se reintenta);
             // solo los fallos al escribir en el disco son de almacenamiento.
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| CoreError::from_network_io(&e))?;
+            let n = match reader.read(&mut buf) {
+                Ok(n) => n,
+                Err(e) => {
+                    dest.flush()?;
+                    return Err(CoreError::from_network_io(&e));
+                }
+            };
             if n == 0 {
                 break;
             }
             dest.write_all(&buf[..n])?;
             done += n as u64;
-            progress(done, total);
+            progress(done, start.total);
         }
+        dest.flush()?;
         Ok(done)
     }
 
@@ -300,6 +373,37 @@ impl Http {
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
+}
+
+/// Tamaño máximo de un feed descargado.
+const MAX_DOWNLOAD: u64 = 2 * 1024 * 1024 * 1024;
+/// Largo máximo de un ETag o un Last-Modified que se guarda para continuar.
+const MAX_VALIDATOR: usize = 256;
+
+/// Descarga a medias que se quiere continuar.
+pub struct Resume<'a> {
+    /// Bytes que ya se tienen.
+    pub offset: u64,
+    /// ETag o Last-Modified de la primera respuesta, para `If-Range`.
+    pub validator: Option<&'a str>,
+}
+
+/// Cómo empieza una descarga.
+#[derive(Debug)]
+pub struct Start {
+    /// Byte desde el que se escribe: 0 o el pedido en [`Resume`].
+    pub offset: u64,
+    /// Tamaño total, si se conoce (0 si no).
+    pub total: u64,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// Primer byte de un `Content-Range: bytes a-b/c`.
+fn content_range_start(resp: &Response<Body>) -> Option<u64> {
+    let v = resp.headers().get("content-range")?.to_str().ok()?;
+    let range = v.trim().strip_prefix("bytes ")?;
+    range.split('-').next()?.trim().parse().ok()
 }
 
 /// CA en las que se confía: las del sistema si las hay; si no, en escritorio
@@ -676,8 +780,10 @@ mod tests {
                     http.download(
                         &format!("http://127.0.0.1:{port}/x"),
                         &[],
-                        &mut out,
+                        None,
+                        |_| Ok(&mut out),
                         |_, _| {},
+                        || false,
                     ),
                     Err(CoreError::Network { .. })
                 )

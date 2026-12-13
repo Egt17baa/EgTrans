@@ -51,6 +51,9 @@ pub struct FeedInfo {
     /// Rellenado por el motor: el calendario del feed no cubre hoy y se
     /// usan horarios aproximados por día de la semana.
     pub approximate_calendar: bool,
+    /// Rellenado por el motor: filas de la fuente que no se importaron por no
+    /// ser válidas en la última descarga.
+    pub skipped_rows: u64,
 }
 
 /// Una fuente del catálogo.
@@ -310,6 +313,7 @@ impl FeedDef {
             installed: false,
             imported_at: None,
             approximate_calendar: false,
+            skipped_rows: 0,
         }
     }
 }

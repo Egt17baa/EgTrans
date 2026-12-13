@@ -543,7 +543,9 @@ fn guess_service_date(conn: &Connection, feed: &str, trip_id: &str, now: i64) ->
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let (Some(first), Some(last)) = (first, last) else {
-        return Err(CoreError::not_found("ese tren ya no está en los horarios descargados"));
+        return Err(CoreError::not_found(
+            "ese tren ya no está en los horarios descargados",
+        ));
     };
     let mut st = conn.prepare_cached(
         "SELECT sd.date FROM service_dates sd JOIN trips t ON t.feed = sd.feed AND t.service_id = sd.service_id

@@ -138,6 +138,7 @@ fn only_metro_lines_and_their_stops_are_imported_with_a_filter() {
         &quiet,
         &[1],
         &|_| Ok(()),
+        None,
     )
     .unwrap();
     let ids = |sql: &str| -> Vec<String> {
@@ -177,6 +178,7 @@ fn a_filter_that_keeps_no_line_fails_instead_of_installing_an_empty_network() {
         &quiet,
         &[7],
         &|_| Ok(()),
+        None,
     );
     assert!(
         matches!(res, Err(egtrans_core::CoreError::Data { .. })),
