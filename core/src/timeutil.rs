@@ -67,7 +67,12 @@ pub fn parse_gtfs_date(s: &str) -> Option<Date> {
     if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    int_to_date(s.parse().ok()?)
+    // Fechas razonables: fuera de este rango, recorrer los días no acabaría.
+    let n: i64 = s.parse().ok()?;
+    if !(20_000_101..=21_001_231).contains(&n) {
+        return None;
+    }
+    int_to_date(n)
 }
 
 /// "8:30:00", "25:10:00" → segundos desde la base del día de servicio.

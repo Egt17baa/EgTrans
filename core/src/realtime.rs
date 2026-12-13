@@ -10,9 +10,16 @@ use crate::error::Result;
 /// malicioso no puede llenar la memoria con millones de objetos vacíos.
 pub(crate) const MAX_ENTITIES: usize = 50_000;
 pub(crate) const MAX_ITEMS: usize = 1_000;
+/// Elementos que se guardan en todo un mensaje, sumando todas las listas.
+pub(crate) const MAX_TOTAL_ITEMS: usize = 200_000;
 
-/// Lee una lista quedándose con los `N` primeros elementos y saltando el resto
-/// sin guardarlo.
+std::thread_local! {
+    /// Elementos que aún se pueden guardar del mensaje que se está leyendo.
+    static BUDGET: std::cell::Cell<usize> = const { std::cell::Cell::new(MAX_TOTAL_ITEMS) };
+}
+
+/// Lee una lista quedándose con los `N` primeros elementos, sin pasarse del
+/// presupuesto de todo el mensaje, y saltando el resto sin guardarlo.
 fn de_capped<'de, D, T, const N: usize>(d: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -26,9 +33,13 @@ where
         }
         fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
             let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(N).min(1024));
-            while out.len() < N {
+            while out.len() < N && BUDGET.get() > 0 {
                 match seq.next_element()? {
-                    Some(v) => out.push(v),
+                    Some(v) => {
+                        // Las listas de dentro ya han podido gastar el presupuesto.
+                        BUDGET.set(BUDGET.get().saturating_sub(1));
+                        out.push(v);
+                    }
                     None => return Ok(out),
                 }
             }
@@ -323,6 +334,7 @@ impl RtSnapshot {
 }
 
 pub fn parse(json: &str) -> Result<FeedMessage> {
+    BUDGET.set(MAX_TOTAL_ITEMS);
     Ok(serde_json::from_str(json)?)
 }
 
@@ -338,6 +350,37 @@ pub fn platform_from_label(label: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_whole_message_has_an_element_budget() {
+        let stus = vec![r#"{}"#; MAX_ITEMS].join(",");
+        let one = format!(r#"{{"id":"","tripUpdate":{{"stopTimeUpdate":[{stus}]}}}}"#);
+        let n = MAX_TOTAL_ITEMS / MAX_ITEMS + 50;
+        let json = format!(r#"{{"entity":[{}]}}"#, vec![one; n].join(","));
+        let msg = parse(&json).unwrap();
+        let total: usize = msg
+            .entity
+            .iter()
+            .map(|e| {
+                e.trip_update
+                    .as_ref()
+                    .map_or(0, |t| t.stop_time_update.len())
+            })
+            .sum();
+        assert!(total <= MAX_TOTAL_ITEMS, "{total} elementos");
+        // Un mensaje nuevo empieza con el presupuesto entero.
+        let again =
+            parse(r#"{"entity":[{"id":"a","tripUpdate":{"stopTimeUpdate":[{}]}}]}"#).unwrap();
+        assert_eq!(
+            again.entity[0]
+                .trip_update
+                .as_ref()
+                .unwrap()
+                .stop_time_update
+                .len(),
+            1
+        );
+    }
 
     #[test]
     fn long_lists_are_capped() {

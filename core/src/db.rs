@@ -155,14 +155,12 @@ pub fn remove_retired_feeds(conn: &Connection) -> Result<()> {
     if retired.is_empty() {
         return Ok(());
     }
-    conn.execute_batch("BEGIN")?;
+    // Se deshace al soltarla si algo falla, también el COMMIT.
+    let tx = conn.unchecked_transaction()?;
     for feed in &retired {
-        if let Err(e) = delete_feed(conn, feed) {
-            let _ = conn.execute_batch("ROLLBACK");
-            return Err(e);
-        }
+        delete_feed(&tx, feed)?;
     }
-    conn.execute_batch("COMMIT")?;
+    tx.commit()?;
     Ok(())
 }
 

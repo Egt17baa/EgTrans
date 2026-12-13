@@ -12,16 +12,19 @@ dejarla bloqueada.
   descarga, 30 minutos. Antes podían quedarse esperando para siempre y
   bloquear las demás actualizaciones. Una descarga cortada se reintenta como
   fallo de red y la app lo explica en español.
-- **Horarios manipulados:** se rechazan las filas de más de 256 KB y los
-  ficheros de más de 4 GB, se saltan las filas con campos absurdamente largos
-  y los nombres se recortan a 200 caracteres. Un zip de 400 KB ya no puede
+- **Horarios manipulados:** se rechazan las filas de más de 256 KB y los feeds
+  de más de 4 GB descomprimidos, se saltan las filas con identificadores de más
+  de 255 bytes o campos absurdamente largos, y los nombres y códigos se
+  recortan a 200 caracteres. Un zip de 400 KB ya no puede
   ocupar 2,8 GB de memoria. Si se rechaza, se conservan los horarios que
   tenías.
-- **Calendarios enormes:** como mucho 100 000 periodos y 2 millones de fechas
-  sueltas. Calcular el horario aproximado de una red caducada gasta mucha
-  menos memoria (de 1 GB a 12 MB en el peor caso medido).
+- **Calendarios enormes:** como mucho 100 000 periodos, 2 millones de fechas
+  sueltas y un millón de días de servicio, y fechas entre los años 2000 y 2100.
+  Calcular el horario aproximado de una red caducada gasta mucha menos memoria
+  (de 1 GB a 12 MB en el peor caso medido).
 - **Tiempo real de Renfe:** respuestas de 16 MB como mucho y un tope de
-  elementos por lista (1 000 paradas o afectados por aviso). Se reutiliza sin copiarlo en cada consulta.
+  elementos por lista (1 000 paradas o afectados por aviso) y por mensaje
+  (200 000). Las respuestas de la EMT, 2 MB como mucho. Se reutiliza sin copiarlo en cada consulta.
 - **Borrar una red:** si falla (por ejemplo, con el disco lleno), se deshace
   del todo.
 - **«Acerca de»:** si no hay navegador, avisa en lugar de cerrar la app.

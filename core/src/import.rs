@@ -42,7 +42,20 @@ pub struct ImportStats {
 /// de menos de 300 MB.
 const MAX_RECORD_BYTES: u64 = 256 * 1024;
 const MAX_FIELD_BYTES: usize = 16 * 1024;
-const MAX_ENTRY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Identificadores (paradas, líneas, viajes, servicios): los reales miden menos
+/// de 64 bytes. Uno más largo deja la fila fuera.
+const MAX_ID_BYTES: usize = 255;
+const ID_COLUMNS: [&str; 6] = [
+    "stop_id",
+    "parent_station",
+    "route_id",
+    "trip_id",
+    "service_id",
+    "agency_id",
+];
+const MAX_ENTRY_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+/// Bytes descomprimidos de todo el zip.
+const MAX_ZIP_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const CSV_BUFFER: usize = 64 * 1024;
 /// Largo máximo de los nombres que se guardan (paradas, líneas, destinos).
 pub(crate) const MAX_NAME_CHARS: usize = 200;
@@ -53,8 +66,12 @@ struct Guarded<R> {
     inner: R,
     /// Bytes leídos desde la última fila completa.
     since_record: Rc<Cell<u64>>,
-    /// Bytes descomprimidos leídos en total.
+    /// Bytes descomprimidos leídos en total de este fichero.
     total: u64,
+    /// Bytes descomprimidos leídos de todo el zip.
+    zip_read: Rc<Cell<u64>>,
+    entry_limit: u64,
+    zip_limit: u64,
 }
 
 impl<R: Read> Read for Guarded<R> {
@@ -63,10 +80,10 @@ impl<R: Read> Read for Guarded<R> {
         self.total += n as u64;
         let since = self.since_record.get() + n as u64;
         self.since_record.set(since);
-        if self.total > MAX_ENTRY_BYTES {
-            return Err(std::io::Error::other(
-                "un fichero del feed es demasiado grande",
-            ));
+        let zip_read = self.zip_read.get() + n as u64;
+        self.zip_read.set(zip_read);
+        if self.total > self.entry_limit || zip_read > self.zip_limit {
+            return Err(std::io::Error::other("el feed es demasiado grande"));
         }
         if since > MAX_RECORD_BYTES + CSV_BUFFER as u64 {
             return Err(std::io::Error::other(
@@ -83,44 +100,60 @@ struct Table<R: Read> {
     cols: HashMap<String, usize>,
     rec: csv::StringRecord,
     since_record: Rc<Cell<u64>>,
+    /// Columnas con identificadores.
+    ids: Vec<usize>,
 }
 
 impl<R: Read> Table<R> {
-    fn new(r: R) -> Result<Self> {
+    fn new(r: R, zip_read: &Rc<Cell<u64>>) -> Result<Self> {
         let since_record = Rc::new(Cell::new(0));
         let guarded = Guarded {
             inner: r,
             since_record: Rc::clone(&since_record),
             total: 0,
+            zip_read: Rc::clone(zip_read),
+            entry_limit: MAX_ENTRY_BYTES,
+            zip_limit: MAX_ZIP_BYTES,
         };
         let mut rdr = csv::ReaderBuilder::new()
             .flexible(true)
             .trim(csv::Trim::All)
             .buffer_capacity(CSV_BUFFER)
             .from_reader(guarded);
-        let cols = rdr
+        let cols: HashMap<String, usize> = rdr
             .headers()?
             .iter()
             .enumerate()
             .map(|(i, h)| (h.trim_start_matches('\u{feff}').trim().to_string(), i))
             .collect();
         since_record.set(0);
+        let ids = ID_COLUMNS
+            .iter()
+            .filter_map(|c| cols.get(*c).copied())
+            .collect();
         Ok(Self {
             rdr,
             cols,
             rec: csv::StringRecord::new(),
             since_record,
+            ids,
         })
     }
 
-    /// Siguiente fila; se saltan las que traen un campo absurdamente largo.
+    /// Siguiente fila; se saltan las que traen un campo o un identificador
+    /// absurdamente largo.
     fn next(&mut self) -> Result<bool> {
         loop {
             if !self.rdr.read_record(&mut self.rec)? {
                 return Ok(false);
             }
             self.since_record.set(0);
-            if self.rec.iter().all(|f| f.len() <= MAX_FIELD_BYTES) {
+            let fields_ok = self.rec.iter().all(|f| f.len() <= MAX_FIELD_BYTES);
+            let ids_ok = self
+                .ids
+                .iter()
+                .all(|&i| self.rec.get(i).is_none_or(|f| f.len() <= MAX_ID_BYTES));
+            if fields_ok && ids_ok {
                 return Ok(true);
             }
         }
@@ -178,6 +211,10 @@ fn opt(s: &str) -> Option<&str> {
 /// tienen unos pocos miles.
 pub(crate) const MAX_PERIODS: usize = 100_000;
 pub(crate) const MAX_EXCEPTIONS: usize = 2_000_000;
+/// Pares (servicio, día) que se guardan: los feeds reales, unos 100 000.
+pub(crate) const MAX_SERVICE_DAYS: usize = 1_000_000;
+/// Días de horarios que se importan como mucho (la app ofrece hasta 14).
+pub(crate) const MAX_DAYS_AHEAD: u32 = 60;
 
 /// Calendario del feed con los servicios numerados.
 #[derive(Default)]
@@ -185,8 +222,9 @@ struct Calendar {
     ids: Vec<String>,
     /// (servicio, días de la semana, desde, hasta) de `calendar.txt`.
     periods: Vec<(u32, [bool; 7], Date, Date)>,
-    /// Fecha → (servicio, se añade) de `calendar_dates.txt`, en orden del fichero.
-    exceptions: HashMap<i64, Vec<(u32, bool)>>,
+    /// Fecha → servicio → se añade, de `calendar_dates.txt`. Si un servicio se
+    /// repite en una fecha, manda la última fila, como al aplicarlas en orden.
+    exceptions: HashMap<i64, HashMap<u32, bool>>,
     first: Option<Date>,
     last: Option<Date>,
 }
@@ -210,21 +248,21 @@ impl Calendar {
     /// Servicios que circulan el día `d`, ordenados.
     fn on(&self, d: Date) -> Vec<u32> {
         let wd = weekday_index(d);
+        let ex = self.exceptions.get(&date_to_int(d));
         let mut set: Vec<u32> = self
             .periods
             .iter()
-            .filter(|(_, mask, s, e)| *s <= d && d <= *e && mask[wd])
+            .filter(|(id, mask, s, e)| {
+                *s <= d && d <= *e && mask[wd] && ex.is_none_or(|x| x.get(id) != Some(&false))
+            })
             .map(|p| p.0)
+            .chain(
+                ex.into_iter()
+                    .flatten()
+                    .filter(|(_, added)| **added)
+                    .map(|(id, _)| *id),
+            )
             .collect();
-        if let Some(ex) = self.exceptions.get(&date_to_int(d)) {
-            for (id, added) in ex {
-                if *added {
-                    set.push(*id);
-                } else {
-                    set.retain(|x| x != id);
-                }
-            }
-        }
         set.sort_unstable();
         set.dedup();
         set
@@ -234,6 +272,7 @@ impl Calendar {
 /// Fechas activas por servicio dentro de [start, end].
 fn read_calendar<R: Read + Seek>(
     zip: &mut zip::ZipArchive<R>,
+    zip_read: &Rc<Cell<u64>>,
     start: Date,
     end: Date,
 ) -> Result<(HashMap<String, HashSet<i64>>, bool)> {
@@ -242,7 +281,7 @@ fn read_calendar<R: Read + Seek>(
     let too_big = || CoreError::data("el calendario del feed tiene demasiadas filas");
 
     if let Some(f) = open_entry(zip, "calendar.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (sid, sd, ed) = (t.idx("service_id"), t.idx("start_date"), t.idx("end_date"));
         let days = [
             "monday",
@@ -270,7 +309,7 @@ fn read_calendar<R: Read + Seek>(
         }
     }
     if let Some(f) = open_entry(zip, "calendar_dates.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (sid, dt, ex) = (t.idx("service_id"), t.idx("date"), t.idx("exception_type"));
         let mut rows = 0usize;
         while t.next()? {
@@ -283,7 +322,7 @@ fn read_calendar<R: Read + Seek>(
                 cal.exceptions
                     .entry(date_to_int(date))
                     .or_default()
-                    .push((id, t.get(ex) == "1"));
+                    .insert(id, t.get(ex) == "1");
                 cal.widen(date, date);
             }
         }
@@ -291,17 +330,23 @@ fn read_calendar<R: Read + Seek>(
     drop(index);
 
     let mut active: HashMap<String, HashSet<i64>> = HashMap::new();
-    let fill = |active: &mut HashMap<String, HashSet<i64>>, d: Date, set: &[u32]| {
+    let mut service_days = 0usize;
+    let mut fill = |active: &mut HashMap<String, HashSet<i64>>, d: Date, set: &[u32]| {
+        service_days += set.len();
+        if service_days > MAX_SERVICE_DAYS {
+            return Err(too_big());
+        }
         for &id in set {
             active
                 .entry(cal.ids[id as usize].clone())
                 .or_default()
                 .insert(date_to_int(d));
         }
+        Ok(())
     };
     let mut d = start;
     while d <= end {
-        fill(&mut active, d, &cal.on(d));
+        fill(&mut active, d, &cal.on(d))?;
         d = add_days(d, 1);
     }
     if !active.is_empty() {
@@ -317,15 +362,15 @@ fn read_calendar<R: Read + Seek>(
     // Como mucho los dos últimos años del feed. Cada día se resume en una huella
     // de su conjunto de servicios, para no guardar dos años de listas.
     let first = first.max(add_days(last, -730));
+    // Huella con clave aleatoria: un feed no puede buscar colisiones a propósito.
+    let seed = std::collections::hash_map::RandomState::new();
     let mut counts: [HashMap<u64, (usize, Date)>; 7] = Default::default();
     let mut d = first;
     while d <= last {
         let set = cal.on(d);
         if !set.is_empty() {
-            let mut h = std::collections::hash_map::DefaultHasher::new();
-            std::hash::Hash::hash(&set, &mut h);
             let e = counts[weekday_index(d)]
-                .entry(std::hash::Hasher::finish(&h))
+                .entry(std::hash::BuildHasher::hash_one(&seed, &set))
                 .or_insert((0, d));
             e.0 += 1;
             e.1 = e.1.max(d);
@@ -344,7 +389,7 @@ fn read_calendar<R: Read + Seek>(
         .collect();
     let mut d = start;
     while d <= end {
-        fill(&mut active, d, &usual[weekday_index(d)]);
+        fill(&mut active, d, &usual[weekday_index(d)])?;
         d = add_days(d, 1);
     }
     Ok((active, true))
@@ -404,11 +449,12 @@ pub fn import_zip_filtered<R: Read + Seek>(
 ) -> Result<ImportStats> {
     let mut zip = zip::ZipArchive::new(reader)?;
     let start = add_days(today, -1);
-    let end = add_days(today, i64::from(days_ahead.max(1)));
+    let end = add_days(today, i64::from(days_ahead.clamp(1, MAX_DAYS_AHEAD)));
+    let zip_read: &Rc<Cell<u64>> = &Rc::new(Cell::new(0));
     let mut stats = ImportStats::default();
 
     progress.report("calendario", 0, 1);
-    let (services, approx) = read_calendar(&mut zip, start, end)?;
+    let (services, approx) = read_calendar(&mut zip, zip_read, start, end)?;
     stats.approximate_calendar = approx;
 
     let tx = conn.transaction()?;
@@ -427,7 +473,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
 
     progress.report("paradas", 0, 1);
     if let Some(f) = open_entry(&mut zip, "stops.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (id, code, name, lat, lon, parent, lt) = (
             t.idx("stop_id"),
             t.idx("stop_code"),
@@ -446,7 +492,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
             ins.execute(params![
                 feed,
                 t.get(id),
-                opt(t.get(code)),
+                opt(&cut(t.get(code).to_string())),
                 nm,
                 normalize(&nm),
                 t.get(lat).parse::<f64>().ok(),
@@ -463,7 +509,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     progress.report("líneas", 0, 1);
     let mut kept_routes: HashSet<String> = HashSet::new();
     if let Some(f) = open_entry(&mut zip, "routes.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (id, sn, ln, rt, c, tc) = (
             t.idx("route_id"),
             t.idx("route_short_name"),
@@ -496,8 +542,8 @@ pub fn import_zip_filtered<R: Read + Seek>(
                 opt(&short),
                 opt(&long),
                 route_type,
-                opt(t.get(c)),
-                opt(t.get(tc)),
+                opt(&cut(t.get(c).to_string())),
+                opt(&cut(t.get(tc).to_string())),
             ])?;
             stats.routes += 1;
         }
@@ -512,7 +558,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     progress.report("viajes", 0, 1);
     let mut kept: HashSet<String> = HashSet::new();
     if let Some(f) = open_entry(&mut zip, "trips.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (rid, sid, tid, hs, sn) = (
             t.idx("route_id"),
             t.idx("service_id"),
@@ -548,7 +594,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
 
     if let Some(f) = open_entry(&mut zip, "stop_times.txt")? {
         let total = f.size();
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (tid, arr, dep, sid, seq) = (
             t.idx("trip_id"),
             t.idx("arrival_time"),
@@ -589,7 +635,7 @@ pub fn import_zip_filtered<R: Read + Seek>(
     }
 
     if let Some(f) = open_entry(&mut zip, "frequencies.txt")? {
-        let mut t = Table::new(f)?;
+        let mut t = Table::new(f, zip_read)?;
         let (tid, st, et, hw) = (
             t.idx("trip_id"),
             t.idx("start_time"),
@@ -786,4 +832,40 @@ fn drop_informative_frequencies(conn: &Connection, feed: &str) -> Result<()> {
         conn.execute("DELETE FROM frequencies WHERE feed = ?1", params![feed])?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    fn guarded(data: &'static [u8], zip_read: &Rc<Cell<u64>>) -> Guarded<&'static [u8]> {
+        Guarded {
+            inner: data,
+            since_record: Rc::new(Cell::new(0)),
+            total: 0,
+            zip_read: Rc::clone(zip_read),
+            entry_limit: 100,
+            zip_limit: 150,
+        }
+    }
+
+    #[test]
+    fn the_whole_zip_shares_one_size_limit() {
+        let zip_read = Rc::new(Cell::new(0));
+        let mut buf = Vec::new();
+        guarded(&[b'a'; 90], &zip_read)
+            .read_to_end(&mut buf)
+            .unwrap();
+        // Cada fichero cabe en su límite, pero los dos juntos no.
+        assert!(
+            guarded(&[b'b'; 90], &zip_read)
+                .read_to_end(&mut buf)
+                .is_err()
+        );
+        assert!(
+            guarded(&[b'c'; 101], &Rc::new(Cell::new(0)))
+                .read_to_end(&mut buf)
+                .is_err()
+        );
+    }
 }

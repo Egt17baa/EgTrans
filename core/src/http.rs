@@ -32,6 +32,9 @@ const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// Tamaño máximo de una respuesta de tiempo real (ya descomprimida).
 pub(crate) const RT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
+/// Tamaño máximo de la respuesta de una API (EMT, TMB…).
+pub(crate) const API_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
 /// Tiempo máximo de una llamada a una API (EMT, TMB…), que se hace con la
 /// pantalla abierta.
 const API_TIMEOUT: Duration = Duration::from_secs(15);
@@ -108,9 +111,10 @@ impl Http {
         timeout: Duration,
         stall: Duration,
     ) -> Result<Response<Body>> {
-        // Cada llamada fija su tiempo máximo: el del agente se sustituiría por
-        // `None` (sin límite) si se dejara vacío.
-        let timeout = Some(timeout);
+        // Cada llamada fija su tiempo máximo (el del agente se sustituiría por
+        // `None`, sin límite, si se dejara vacío), y las redirecciones comparten
+        // el mismo plazo en lugar de empezar de cero en cada salto.
+        let deadline = std::time::Instant::now() + timeout;
         let stall = Some(stall);
         let mut current: Uri = url
             .parse()
@@ -118,6 +122,13 @@ impl Http {
         self.check_scheme(&current)?;
         let mut send_headers = true;
         for _ in 0..=MAX_HOPS {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Err(CoreError::Network {
+                    msg: "timeout: global".into(),
+                });
+            }
+            let timeout = Some(left);
             let target = current.to_string();
             let active: &[(&str, &str)] = if send_headers { headers } else { &[] };
             let resp = match method {
@@ -253,6 +264,8 @@ impl Http {
         let body = self
             .call(url, Method::Get, headers, API_TIMEOUT, self.stall)?
             .body_mut()
+            .with_config()
+            .limit(API_MAX_BYTES)
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
@@ -284,6 +297,8 @@ impl Http {
         let body = self
             .call(url, Method::Post(&text), headers, API_TIMEOUT, self.stall)?
             .body_mut()
+            .with_config()
+            .limit(API_MAX_BYTES)
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
     }
@@ -542,6 +557,34 @@ mod tests {
             Duration::from_secs(20),
         );
         assert!(r.is_err(), "aceptó {} bytes", RT_MAX_BYTES + 1);
+    }
+
+    #[test]
+    fn redirects_share_one_deadline() {
+        let (port, _rx) = server(MAX_HOPS + 1, |_| {
+            thread::sleep(Duration::from_millis(600));
+            redirect("/otra")
+        });
+        let http = Http::plain_for_tests();
+        let t0 = std::time::Instant::now();
+        let r = http.get_string(&format!("http://127.0.0.1:{port}/"), Duration::from_secs(1));
+        assert!(r.is_err());
+        assert!(
+            t0.elapsed() < Duration::from_millis(2500),
+            "{:?}",
+            t0.elapsed()
+        );
+    }
+
+    #[test]
+    fn api_answers_have_a_size_limit() {
+        let big = format!("\"{}\"", "x".repeat(API_MAX_BYTES as usize + 1));
+        let (port, _rx) = server(1, move |_| ok(&big));
+        let http = Http::plain_for_tests();
+        assert!(
+            http.get_json(&format!("http://127.0.0.1:{port}/"), &[])
+                .is_err()
+        );
     }
 
     /// Servidor que manda las cabeceras y parte del cuerpo y después se calla.
