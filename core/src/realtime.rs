@@ -9,7 +9,7 @@ use crate::error::Result;
 /// Topes de elementos por lista: un feed real queda muy por debajo, y uno
 /// malicioso no puede llenar la memoria con millones de objetos vacíos.
 pub(crate) const MAX_ENTITIES: usize = 50_000;
-pub(crate) const MAX_ITEMS: usize = 200;
+pub(crate) const MAX_ITEMS: usize = 1_000;
 
 /// Lee una lista quedándose con los `N` primeros elementos y saltando el resto
 /// sin guardarlo.

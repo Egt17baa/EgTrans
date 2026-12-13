@@ -7,9 +7,11 @@ datos ni claves: un servidor de datos comprometido podía cerrar la app o
 dejarla bloqueada.
 
 - **Conexiones colgadas:** si un servidor deja de mandar datos durante 30
-  segundos, la conexión se corta. Las llegadas de la EMT esperan como mucho 30
-  segundos y una descarga de horarios, 30 minutos. Antes podían quedarse
-  esperando para siempre y bloquear las demás actualizaciones.
+  segundos (60 en las descargas de horarios, para pasar un túnel), la conexión
+  se corta. Las llegadas de la EMT esperan como mucho 15 segundos y una
+  descarga, 30 minutos. Antes podían quedarse esperando para siempre y
+  bloquear las demás actualizaciones. Una descarga cortada se reintenta como
+  fallo de red y la app lo explica en español.
 - **Horarios manipulados:** se rechazan las filas de más de 256 KB y los
   ficheros de más de 4 GB, se saltan las filas con campos absurdamente largos
   y los nombres se recortan a 200 caracteres. Un zip de 400 KB ya no puede
@@ -19,7 +21,7 @@ dejarla bloqueada.
   sueltas. Calcular el horario aproximado de una red caducada gasta mucha
   menos memoria (de 1 GB a 12 MB en el peor caso medido).
 - **Tiempo real de Renfe:** respuestas de 16 MB como mucho y un tope de
-  elementos por lista. Se reutiliza sin copiarlo en cada consulta.
+  elementos por lista (1 000 paradas o afectados por aviso). Se reutiliza sin copiarlo en cada consulta.
 - **Borrar una red:** si falla (por ejemplo, con el disco lleno), se deshace
   del todo.
 - **«Acerca de»:** si no hay navegador, avisa en lugar de cerrar la app.

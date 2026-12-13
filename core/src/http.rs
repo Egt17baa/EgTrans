@@ -25,14 +25,16 @@ static PROVIDER: Once = Once::new();
 const MAX_HOPS: usize = 5;
 
 /// Tiempo máximo sin recibir ni enviar datos: corta las conexiones paradas sin
-/// limitar las descargas grandes que avanzan.
+/// limitar las descargas grandes que avanzan. Las descargas aguantan el doble,
+/// para pasar un túnel sin cobertura.
 const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Tamaño máximo de una respuesta de tiempo real (ya descomprimida).
 pub(crate) const RT_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Tiempo máximo de una llamada a una API (EMT, TMB…).
-const API_TIMEOUT: Duration = Duration::from_secs(30);
+/// Tiempo máximo de una llamada a una API (EMT, TMB…), que se hace con la
+/// pantalla abierta.
+const API_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Tiempo máximo de la descarga de un feed (unos 225 MB a 1 Mbit/s).
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
@@ -40,6 +42,8 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 pub struct Http {
     agent: Agent,
     https_only: bool,
+    /// Tiempo máximo sin datos de las llamadas a API (las descargas, el doble).
+    stall: Duration,
 }
 
 enum Method<'a> {
@@ -76,7 +80,11 @@ impl Http {
             .http_status_as_error(true)
             .build()
             .new_agent();
-        Self { agent, https_only }
+        Self {
+            agent,
+            https_only,
+            stall,
+        }
     }
 
     /// Solo para pruebas con servidores locales sin TLS.
@@ -98,10 +106,12 @@ impl Http {
         method: Method<'_>,
         headers: &[(&str, &str)],
         timeout: Duration,
+        stall: Duration,
     ) -> Result<Response<Body>> {
         // Cada llamada fija su tiempo máximo: el del agente se sustituiría por
         // `None` (sin límite) si se dejara vacío.
         let timeout = Some(timeout);
+        let stall = Some(stall);
         let mut current: Uri = url
             .parse()
             .map_err(|_| CoreError::data(format!("URL no válida: {url}")))?;
@@ -117,6 +127,7 @@ impl Http {
                         .get(&target)
                         .config()
                         .timeout_global(timeout)
+                        .timeout_per_read(stall)
                         .build();
                     for (k, v) in active {
                         req = req.header(*k, *v);
@@ -129,6 +140,7 @@ impl Http {
                         .post(&target)
                         .config()
                         .timeout_global(timeout)
+                        .timeout_per_read(stall)
                         .build()
                         .header("Content-Type", "application/json");
                     for (k, v) in active {
@@ -176,7 +188,7 @@ impl Http {
     }
 
     pub fn get_string(&self, url: &str, timeout: Duration) -> Result<String> {
-        let mut resp = self.call(url, Method::Get, &[], timeout)?;
+        let mut resp = self.call(url, Method::Get, &[], timeout, self.stall)?;
         resp.body_mut()
             .with_config()
             .limit(RT_MAX_BYTES)
@@ -191,7 +203,7 @@ impl Http {
         timeout: Duration,
         max_bytes: u64,
     ) -> Result<String> {
-        let mut resp = self.call(url, Method::Get, &[], timeout)?;
+        let mut resp = self.call(url, Method::Get, &[], timeout, self.stall)?;
         resp.body_mut()
             .with_config()
             .limit(max_bytes)
@@ -207,7 +219,7 @@ impl Http {
         dest: &mut impl Write,
         mut progress: impl FnMut(u64, u64),
     ) -> Result<u64> {
-        let mut resp = self.call(url, Method::Get, headers, DOWNLOAD_TIMEOUT)?;
+        let mut resp = self.call(url, Method::Get, headers, DOWNLOAD_TIMEOUT, self.stall * 2)?;
         let total = resp
             .headers()
             .get("content-length")
@@ -222,7 +234,11 @@ impl Http {
         let mut buf = vec![0u8; 256 * 1024];
         let mut done = 0u64;
         loop {
-            let n = reader.read(&mut buf)?;
+            // Un corte o un límite de tiempo al leer es de red (se reintenta);
+            // solo los fallos al escribir en el disco son de almacenamiento.
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| CoreError::Network { msg: e.to_string() })?;
             if n == 0 {
                 break;
             }
@@ -235,7 +251,7 @@ impl Http {
 
     pub fn get_json(&self, url: &str, headers: &[(&str, &str)]) -> Result<serde_json::Value> {
         let body = self
-            .call(url, Method::Get, headers, API_TIMEOUT)?
+            .call(url, Method::Get, headers, API_TIMEOUT, self.stall)?
             .body_mut()
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
@@ -250,7 +266,7 @@ impl Http {
         max_bytes: u64,
     ) -> Result<serde_json::Value> {
         let body = self
-            .call(url, Method::Get, &[], timeout)?
+            .call(url, Method::Get, &[], timeout, self.stall)?
             .body_mut()
             .with_config()
             .limit(max_bytes)
@@ -266,7 +282,7 @@ impl Http {
     ) -> Result<serde_json::Value> {
         let text = body.to_string();
         let body = self
-            .call(url, Method::Post(&text), headers, API_TIMEOUT)?
+            .call(url, Method::Post(&text), headers, API_TIMEOUT, self.stall)?
             .body_mut()
             .read_to_string()?;
         Ok(serde_json::from_str(&body)?)
@@ -593,13 +609,17 @@ mod tests {
         let r = finishes_within(
             move || {
                 let mut out = Vec::new();
-                http.download(
-                    &format!("http://127.0.0.1:{port}/x"),
-                    &[],
-                    &mut out,
-                    |_, _| {},
+                // Un corte de la conexión es un error de red (se reintenta), no
+                // de almacenamiento.
+                matches!(
+                    http.download(
+                        &format!("http://127.0.0.1:{port}/x"),
+                        &[],
+                        &mut out,
+                        |_, _| {},
+                    ),
+                    Err(CoreError::Network { .. })
                 )
-                .is_err()
             },
             8,
         );
