@@ -51,6 +51,17 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import es.egtrans.app.data.FeedSync
+import es.egtrans.app.data.REJECT_COOLDOWN_DAYS
+import es.egtrans.app.data.SyncStatus
+import es.egtrans.app.data.feedNotes
+import java.time.LocalDate
 import es.egtrans.app.BuildConfig
 import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.data.Repository
@@ -78,7 +89,6 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.clickable
 
-private data class Progress(val stage: String, val fraction: Float?)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,8 +96,9 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var feeds by remember { mutableStateOf<List<FeedInfo>>(emptyList()) }
-    val progress = remember { mutableStateMapOf<String, Progress>() }
+    val sync by SyncStatus.feeds.collectAsStateWithLifecycle()
     val errors = remember { mutableStateMapOf<String, String>() }
+    val rejected by settings.rejected.collectAsState(initial = emptyMap())
     val days by settings.daysAhead.collectAsState(initial = 3)
     val crtmOn by settings.crtmRealtime.collectAsState(initial = true)
     val autoOn by settings.autoSync.collectAsState(initial = true)
@@ -97,16 +108,25 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     LaunchedEffect(Unit) { reload() }
     SecureWindow()
 
+    // Al terminar una descarga se recarga la lista (fecha, filas omitidas).
+    val busy = sync.values.any { it !is FeedSync.Failed }
+    LaunchedEffect(busy) { if (!busy) reload() }
+
+    // La notificación de progreso es opcional: se pide el permiso la primera vez.
+    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun sync(f: FeedInfo) = scope.launch {
         errors.remove(f.id)
-        progress[f.id] = Progress("conectando", null)
-        runCatching {
-            repo.syncFeed(f.id) { stage, frac -> progress[f.id] = Progress(stage, frac) }
-            // Descargada a mano: vuelve a actualizarse sola.
-            settings.setDeletedByUser(f.id, deleted = false)
-        }.onFailure { errors[f.id] = it.userMessage() }
-        progress.remove(f.id)
-        reload()
+        SyncStatus.set(f.id, FeedSync.Queued)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // Descargada a mano: vuelve a actualizarse sola.
+        settings.setDeletedByUser(f.id, deleted = false)
+        AutoSyncScheduler.download(context, listOf(f.id), wifiOnly = false, manual = true)
+    }
+    fun cancel() = scope.launch {
+        AutoSyncScheduler.cancelDownloads(context, autoSync = settings.autoSync.first())
+        SyncStatus.clearPending()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -132,19 +152,29 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 style = MaterialTheme.typography.bodySmall,
             )
             feeds.forEach { f ->
-                FeedCard(f, progress[f.id], errors[f.id], onSync = { sync(f) }, onDelete = {
+                val state = sync[f.id]
+                FeedCard(
+                    f,
+                    state.takeUnless { it is FeedSync.Failed },
+                    errors[f.id] ?: (state as? FeedSync.Failed)?.message,
+                    feedNotes(f.skippedRows.toLong(), rejected[f.id]?.let { LocalDate.ofEpochDay(it + REJECT_COOLDOWN_DAYS) }),
+                    onSync = { sync(f) },
+                    onCancel = { cancel() },
+                    onDelete = {
                     scope.launch {
                         errors.remove(f.id)
                         // Borrada a mano: no se vuelve a descargar sola. Se marca antes de borrar para
                         // que una descarga automática en curso ya no la vuelva a bajar.
                         settings.setDeletedByUser(f.id, deleted = true)
-                        runCatching { repo.deleteFeed(f.id) }.onFailure {
+                        SyncStatus.clear(f.id)
+                        runCatching { repo.deleteFeed(f.id); settings.setRejected(f.id, null) }.onFailure {
                             settings.setDeletedByUser(f.id, deleted = false)
                             errors[f.id] = "No se ha podido borrar: " + it.userMessage()
                         }
                         reload()
                     }
-                })
+                    },
+                )
             }
             GlassCard {
                 Row(
@@ -248,7 +278,15 @@ private const val REENTER =
 private val DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
 @Composable
-private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Unit, onDelete: () -> Unit) {
+private fun FeedCard(
+    f: FeedInfo,
+    p: FeedSync?,
+    error: String?,
+    notes: List<String>,
+    onSync: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
     GlassCard {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,10 +323,24 @@ private fun FeedCard(f: FeedInfo, p: Progress?, error: String?, onSync: () -> Un
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
+            notes.forEach {
+                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+            }
             if (p != null) {
-                Text(p.stage.replaceFirstChar { it.uppercase() } + "…", style = MaterialTheme.typography.labelSmall)
-                if (p.fraction != null) LinearProgressIndicator(progress = { p.fraction }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val stage = (p as? FeedSync.Running)?.stage ?: "en cola"
+                        Text(
+                            stage.replaceFirstChar { it.uppercase() } + "…",
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        )
+                        val fraction = (p as? FeedSync.Running)?.fraction
+                        if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+                        else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    TextButton(onClick = onCancel) { Text("Cancelar") }
+                }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             Text(f.attribution + " · " + f.license, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

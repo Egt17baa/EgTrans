@@ -229,4 +229,31 @@ class AutoSyncPlanTest {
         assertTrue(shouldPause(elapsedMs = 7 * 60_000L, remaining = 3))
         assertFalse(shouldPause(elapsedMs = 9 * 60_000L, remaining = 0))
     }
+
+    @Test fun unaRedRechazadaNoSeBajaSolaHastaQuePasaElEnfriamiento() {
+        val feeds = catalog.map { if (it.id == "metro-bilbao") it.copy(rejectedUntil = today.plusDays(3)) else it }
+        assertFalse("metro-bilbao" in planAutoSync(input(feeds, initialDone = true)).download)
+        val later = catalog.map { if (it.id == "metro-bilbao") it.copy(rejectedUntil = today) else it }
+        assertTrue("metro-bilbao" in planAutoSync(input(later, initialDone = true)).download)
+        // Tampoco se actualiza sola una red instalada que caduca.
+        val installed = catalog.map {
+            if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today, rejectedUntil = today.plusDays(2)) else it
+        }
+        assertFalse("crtm-metro" in planAutoSync(input(installed, initialDone = true)).download)
+    }
+
+    @Test fun laDescargaManualSiempreSeHaceSalvoSinClave() {
+        val upToDate = catalog.map { if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today.plusDays(9)) else it }
+        val i = input(upToDate, autoSync = false, initialDone = true, deleted = setOf("crtm-metro"))
+        assertTrue(stillWanted(i, "crtm-metro", explicit = true, manual = true))
+        assertFalse(stillWanted(i, "crtm-metro", explicit = true, manual = false))
+        assertFalse(stillWanted(i, "ouigo", explicit = true, manual = true))
+        assertTrue(stillWanted(i.copy(feeds = i.feeds.map { if (it.id == "ouigo") it.copy(keyAvailable = true) else it }), "ouigo", explicit = true, manual = true))
+        assertFalse(stillWanted(i, "no-existe", explicit = true, manual = true))
+    }
+
+    @Test fun enPrimerPlanoNoSeParaALosSieteMinutos() {
+        assertTrue(shouldPause(SYNC_BUDGET_MS, remaining = 2, foreground = false))
+        assertFalse(shouldPause(SYNC_BUDGET_MS * 3, remaining = 2, foreground = true))
+    }
 }
