@@ -46,11 +46,14 @@ object AutoSyncScheduler {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
     }
 
+    /**
+     * Al apagar la descarga automática: se quitan la diaria y las automáticas, pero no las
+     * que el usuario ha pedido a mano ([FEEDS]).
+     */
     fun cancelAll(context: Context) {
         WorkManager.getInstance(context).apply {
             cancelUniqueWork(PERIODIC)
             cancelUniqueWork(NOW)
-            cancelUniqueWork(FEEDS)
             cancelUniqueWork(CONTINUE)
         }
     }
@@ -80,7 +83,11 @@ object AutoSyncScheduler {
      */
     fun download(context: Context, feeds: List<String>, wifiOnly: Boolean, manual: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).setRequiresStorageNotLow(true).build())
+            // La manual no espera a «almacenamiento bajo»: se queda sin explicación en la cola.
+            // Cada red se comprueba antes con fitsInStorage y, si no cabe, se avisa.
+            .setConstraints(
+                Constraints.Builder().setRequiredNetworkType(network(wifiOnly)).apply { if (!manual) setRequiresStorageNotLow(true) }.build(),
+            )
             .setInputData(workDataOf(SyncWorker.FEEDS to feeds.toTypedArray(), SyncWorker.MANUAL to manual))
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(FEEDS, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
@@ -90,16 +97,18 @@ object AutoSyncScheduler {
      * Cancela las descargas en curso y las que esperan (manuales y automáticas). La diaria
      * sigue programada para mañana; los horarios que había se conservan.
      */
-    fun cancelDownloads(context: Context, autoSync: Boolean) {
-        WorkManager.getInstance(context).apply {
-            cancelUniqueWork(NOW)
-            cancelUniqueWork(FEEDS)
-            cancelUniqueWork(CONTINUE)
-        }
-        // La diaria, si está descargando ahora, se para también y se vuelve a programar
+    suspend fun cancelDownloads(context: Context, autoSync: Boolean) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(NOW)
+        wm.cancelUniqueWork(FEEDS)
+        wm.cancelUniqueWork(CONTINUE)
+        // La diaria solo se toca si está descargando ahora: se para y se vuelve a programar
         // para dentro de un día, para que no empiece otra vez enseguida.
-        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
-        if (autoSync) schedulePeriodic(context, delayHours = 24)
+        val dailyRunning = wm.getWorkInfosForUniqueWorkFlow(PERIODIC).first().any { it.state == WorkInfo.State.RUNNING }
+        if (dailyRunning) {
+            wm.cancelUniqueWork(PERIODIC)
+            if (autoSync) schedulePeriodic(context, delayHours = 24)
+        }
     }
 
     /** La descarga automática que se está ejecutando ahora (inicial, de redes o diaria), o null. */

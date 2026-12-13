@@ -124,7 +124,7 @@ fun AutoSyncBanner(app: EgTransApp, visible: Boolean) {
                 TextButton(onClick = {
                     scope.launch {
                         AutoSyncScheduler.cancelDownloads(context, autoSync = app.settings.autoSync.first())
-                        SyncStatus.clearPending()
+                        SyncStatus.clearAllPending()
                     }
                 }) { Text("Cancelar") }
             }

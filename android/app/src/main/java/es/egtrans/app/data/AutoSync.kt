@@ -112,6 +112,8 @@ fun initialComplete(input: AutoSyncInput): Boolean = missingInitial(input).isEmp
  */
 fun stillWanted(input: AutoSyncInput, id: String, explicit: Boolean, manual: Boolean = false): Boolean {
     if (manual) {
+        // Al pulsar «Descargar» se quita la marca de borrada: si sigue, se borró después.
+        if (id in input.deletedByUser) return false
         val f = input.feeds.firstOrNull { it.id == id } ?: return false
         return !f.requiresKey || f.keyAvailable
     }
@@ -152,6 +154,16 @@ fun windowEndDate(yyyymmdd: Long): LocalDate? = runCatching {
 /** Número de reintentos de una descarga automática que falló entera por la red. */
 const val MAX_SYNC_RETRIES = 5
 
-/** Se reintenta solo si fallaron todas las redes, todas por la red, y aún quedan intentos. */
-fun shouldRetry(total: Int, failed: Int, failedByNetwork: Int, attempt: Int): Boolean =
-    total > 0 && failed == total && failedByNetwork == failed && attempt < MAX_SYNC_RETRIES
+/**
+ * Se reintenta solo si fallaron todas las redes, todas por la red, y aún quedan intentos.
+ * Una descarga [manual] no: el usuario ve el error y decide si vuelve a intentarlo.
+ */
+fun shouldRetry(total: Int, failed: Int, failedByNetwork: Int, attempt: Int, manual: Boolean = false): Boolean =
+    !manual && total > 0 && failed == total && failedByNetwork == failed && attempt < MAX_SYNC_RETRIES
+
+/**
+ * Redes sin espacio tras un trabajo que ha comprobado [checked]: las suyas se sustituyen por
+ * lo que ha visto ([noSpace]); las demás se quedan como estaban.
+ */
+fun mergeNoSpace(previous: Set<String>, checked: Collection<String>, noSpace: Set<String>): Set<String> =
+    previous - checked.toSet() + noSpace

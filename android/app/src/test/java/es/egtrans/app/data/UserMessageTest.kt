@@ -29,6 +29,10 @@ class UserMessageTest {
         assertEquals("Descarga cancelada.", CoreException.Cancelled().userMessage())
     }
 
+    @Test fun losErroresAjenosAlNucleoNoMuestranTextoTecnico() {
+        assertEquals("Ha fallado la operación. Vuelve a intentarlo.", IllegalStateException("attempt to add with overflow").userMessage())
+    }
+
     @Test fun noSeDuplicaElPunto() {
         assertEquals("Hola.", CoreException.Storage("hola.").userMessage())
     }

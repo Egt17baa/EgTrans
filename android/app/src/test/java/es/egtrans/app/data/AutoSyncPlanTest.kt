@@ -244,12 +244,27 @@ class AutoSyncPlanTest {
 
     @Test fun laDescargaManualSiempreSeHaceSalvoSinClave() {
         val upToDate = catalog.map { if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today.plusDays(9)) else it }
-        val i = input(upToDate, autoSync = false, initialDone = true, deleted = setOf("crtm-metro"))
+        val i = input(upToDate, autoSync = false, initialDone = true)
         assertTrue(stillWanted(i, "crtm-metro", explicit = true, manual = true))
         assertFalse(stillWanted(i, "crtm-metro", explicit = true, manual = false))
         assertFalse(stillWanted(i, "ouigo", explicit = true, manual = true))
         assertTrue(stillWanted(i.copy(feeds = i.feeds.map { if (it.id == "ouigo") it.copy(keyAvailable = true) else it }), "ouigo", explicit = true, manual = true))
         assertFalse(stillWanted(i, "no-existe", explicit = true, manual = true))
+    }
+
+    @Test fun unaRedBorradaDespuesDePulsarDescargarNoSeReinstala() {
+        // «Descargar» quita la marca de borrada antes de encolar; si sigue, es que se borró después.
+        val i = input(autoSync = false, initialDone = true, deleted = setOf("crtm-metro"))
+        assertFalse(stillWanted(i, "crtm-metro", explicit = true, manual = true))
+    }
+
+    @Test fun laDescargaManualNoSeReintentaSola() {
+        assertTrue(shouldRetry(1, 1, 1, 0))
+        assertFalse(shouldRetry(1, 1, 1, 0, manual = true))
+    }
+
+    @Test fun unTrabajoSoloCambiaElAvisoDeEspacioDeSusRedes() {
+        assertEquals(setOf("b", "c"), mergeNoSpace(previous = setOf("a", "b"), checked = listOf("a", "c"), noSpace = setOf("c")))
     }
 
     @Test fun enPrimerPlanoNoSeParaALosSieteMinutos() {

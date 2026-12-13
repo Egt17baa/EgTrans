@@ -62,6 +62,7 @@ import es.egtrans.app.data.REJECT_COOLDOWN_DAYS
 import es.egtrans.app.data.SyncStatus
 import es.egtrans.app.data.feedNotes
 import java.time.LocalDate
+import java.time.ZoneId
 import es.egtrans.app.BuildConfig
 import es.egtrans.app.data.AutoSyncScheduler
 import es.egtrans.app.data.Repository
@@ -80,6 +81,7 @@ import es.egtrans.app.ui.theme.GlassCard
 import es.egtrans.app.ui.theme.AppearanceSettings
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -108,14 +110,22 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     LaunchedEffect(Unit) { reload() }
     SecureWindow()
 
-    // Al terminar una descarga se recarga la lista (fecha, filas omitidas).
-    val busy = sync.values.any { it !is FeedSync.Failed }
-    LaunchedEffect(busy) { if (!busy) reload() }
+    // Al terminar cada red se recarga la lista (fecha, filas omitidas), sin esperar al resto.
+    var lastActive by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(sync) {
+        val active = sync.filterValues { it !is FeedSync.Failed }.keys
+        if ((lastActive - active).isNotEmpty()) reload()
+        lastActive = active
+    }
 
     // La notificación de progreso es opcional: se pide el permiso la primera vez.
     val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     fun sync(f: FeedInfo) = scope.launch {
         errors.remove(f.id)
+        if (f.requiresNapKey && !settings.hasNapKey.first()) {
+            errors[f.id] = "Esta red necesita la clave gratuita del NAP. Guárdala más abajo y vuelve a intentarlo."
+            return@launch
+        }
         SyncStatus.set(f.id, FeedSync.Queued)
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -126,7 +136,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
     }
     fun cancel() = scope.launch {
         AutoSyncScheduler.cancelDownloads(context, autoSync = settings.autoSync.first())
-        SyncStatus.clearPending()
+        SyncStatus.clearAllPending()
     }
 
     Column(Modifier.fillMaxSize()) {
@@ -157,7 +167,13 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                     f,
                     state.takeUnless { it is FeedSync.Failed },
                     errors[f.id] ?: (state as? FeedSync.Failed)?.message,
-                    feedNotes(f.skippedRows.toLong(), rejected[f.id]?.let { LocalDate.ofEpochDay(it + REJECT_COOLDOWN_DAYS) }),
+                    feedNotes(
+                        f.skippedRows.toLong(),
+                        rejected[f.id]?.let { LocalDate.ofEpochDay(it + REJECT_COOLDOWN_DAYS) },
+                        today = LocalDate.now(ZoneId.of("Europe/Madrid")),
+                        // Las del NAP nunca se bajan solas, ni nada con la descarga automática apagada.
+                        autoRetry = autoOn && !f.requiresNapKey,
+                    ),
                     onSync = { sync(f) },
                     onCancel = { cancel() },
                     onDelete = {
@@ -339,10 +355,21 @@ private fun FeedCard(
                         if (fraction != null) LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
                         else LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                    TextButton(onClick = onCancel) { Text("Cancelar") }
+                    // Para todas las descargas, no solo esta: así lo dice TalkBack.
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.semantics { contentDescription = "Cancelar todas las descargas" },
+                    ) { Text("Cancelar") }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            error?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
             Text(f.attribution + " · " + f.license, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

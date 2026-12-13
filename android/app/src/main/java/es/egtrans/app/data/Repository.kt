@@ -3,6 +3,7 @@ package es.egtrans.app.data
 import java.security.KeyStore
 import java.security.cert.X509Certificate
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -63,7 +64,12 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         feedId: String,
         onProgress: (String, Float?) -> Unit,
         wanted: suspend () -> Boolean,
-    ): ImportStats? = syncLock.withLock { if (wanted()) syncFeedLocked(feedId, onProgress) else null }
+    ): ImportStats? = syncLock.withLock {
+        if (!wanted()) return@withLock null
+        // Hasta tener el cerrojo, la red sigue «en cola» (otro trabajo puede estar descargando).
+        onProgress("conectando", null)
+        syncFeedLocked(feedId, onProgress)
+    }
 
     private suspend fun syncFeedLocked(feedId: String, onProgress: (String, Float?) -> Unit): ImportStats = coroutineScope {
         recentNearby.clear() // los ids de parada pueden cambiar con los datos nuevos
@@ -72,7 +78,8 @@ class Repository(dataDir: String, private val settings: SettingsStore) {
         val napKey = if (usesNapKey(feedId)) settings.napKey() else null
         CancelToken().use { token ->
             // El núcleo está bloqueado en la descarga: este vigilante le avisa si se cancela.
-            val watcher = launch { try { awaitCancellation() } finally { token.cancel() } }
+            // UNDISPATCHED: entra ya en el try, así su finally se ejecuta aunque se cancele enseguida.
+            val watcher = launch(start = CoroutineStart.UNDISPATCHED) { try { awaitCancellation() } finally { token.cancel() } }
             try {
                 withContext(io) {
                     core.syncFeed(
@@ -179,7 +186,8 @@ fun Throwable.userMessage(): String = when (this) {
     is CoreException.Storage -> sentence(msg)
     is CoreException.Cancelled -> "Descarga cancelada."
     is SecretStorageException -> "No se ha podido cifrar el dato con el almacén seguro del móvil, así que no se ha guardado. Inténtalo de nuevo."
-    else -> message ?: toString()
+    // Nunca un texto técnico (de un fallo interno o de otra biblioteca).
+    else -> "Ha fallado la operación. Vuelve a intentarlo."
 }
 
 /** Con mayúscula inicial y punto final. */
