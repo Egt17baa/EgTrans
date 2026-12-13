@@ -2,9 +2,9 @@
 
 ## v0.8.2 — Sin publicar
 
-Correcciones de la auditoría de seguridad de la 0.8.1. Ninguna permitía leer
-datos ni claves: un servidor de datos comprometido podía cerrar la app o
-dejarla bloqueada.
+Correcciones de una revisión de seguridad interna de la 0.8.1. Según esa
+revisión, ninguno de estos fallos permitía leer tus datos ni tus claves: unos
+datos o una conexión manipulados podían cerrar la app o dejarla bloqueada.
 
 - **Conexiones colgadas:** si un servidor deja de mandar datos durante 30
   segundos (60 en las descargas de horarios, para pasar un túnel), la conexión
@@ -15,9 +15,11 @@ dejarla bloqueada.
 - **Horarios manipulados:** se rechazan las filas de más de 256 KB y los feeds
   de más de 4 GB descomprimidos, se saltan las filas con identificadores de más
   de 255 bytes o campos absurdamente largos, y los nombres y códigos se
-  recortan a 200 caracteres. Un zip de 400 KB ya no puede
-  ocupar 2,8 GB de memoria. Si se rechaza, se conservan los horarios que
-  tenías.
+  recortan a 200 caracteres. En las pruebas, un zip
+  manipulado de 400 KB llegaba a ocupar 2,8 GB de memoria; ahora queda dentro
+  de estos límites. Si se rechaza, se conservan los horarios que tenías. Con
+  los datos que publican hoy las fuentes, estos límites no se notan (ver
+  DATA_SOURCES.md).
 - **Calendarios enormes:** como mucho 100 000 periodos, 2 millones de fechas
   sueltas y un millón de días de servicio, y fechas entre los años 2000 y 2100.
   Calcular el horario aproximado de una red caducada gasta mucha menos memoria
@@ -28,6 +30,9 @@ dejarla bloqueada.
 - **Borrar una red:** si falla (por ejemplo, con el disco lleno), se deshace
   del todo.
 - **«Acerca de»:** si no hay navegador, avisa en lugar de cerrar la app.
+- **Atribución de FGC:** indica que los datos están modificados por EgTrans,
+  como las de València y la Generalitat. DATA_SOURCES.md explica qué cambios
+  técnicos se hacen al importar.
 
 ## v0.8.1 — Sin publicar
 

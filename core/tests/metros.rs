@@ -321,3 +321,15 @@ fn metrovalencia_lists_one_line_per_number_with_metro_before_tram() {
         ]
     );
 }
+
+#[test]
+fn fgc_attribution_says_the_data_is_modified() {
+    // CC BY 4.0, sección 3(a)(1)(B): se indica que los datos se modifican.
+    let f = catalog::find("fgc").expect("FGC");
+    assert!(f.attribution.contains("CC BY 4.0"), "{}", f.attribution);
+    assert!(
+        f.attribution.contains("modificados por EgTrans"),
+        "{}",
+        f.attribution
+    );
+}
