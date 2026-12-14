@@ -140,7 +140,12 @@ fun LiveScreen(repo: Repository, onOpenTrip: (String, String) -> Unit, onGoToDat
                 }
                 PullToRefreshBox(isRefreshing = loading, onRefresh = { scope.launch { load(force = true) } }) {
                     if (shown.isEmpty() && !loading) {
-                        EmptyState("Sin trenes", if (error != null) "No se han podido obtener los datos." else "No hay trenes que coincidan.")
+                        val (title, text) = noTrainsMessage(
+                            error = error != null,
+                            anyTrain = trains.isNotEmpty(),
+                            hour = java.time.LocalTime.now(java.time.ZoneId.of("Europe/Madrid")).hour,
+                        )
+                        EmptyState(title, text)
                     } else {
                         LazyColumn(Modifier.fillMaxSize()) {
                             items(shown, key = { it.tripId }) { t ->
