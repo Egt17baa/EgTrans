@@ -1,5 +1,13 @@
 # Cambios
 
+## v0.9.1 — Sin publicar
+
+- **En directo, sin trenes:** cuando Renfe no informa de ningún tren en
+  circulación, la pantalla lo dice claramente («Ahora no circula ningún tren»)
+  en vez de «No hay trenes que coincidan». De madrugada explica que no hay
+  servicio hasta las 5. Si hay trenes pero el filtro los oculta, se sigue
+  diciendo «No hay trenes que coincidan».
+
 ## v0.9.0 — Sin publicar
 
 Descargas más robustas y avisos más claros.
