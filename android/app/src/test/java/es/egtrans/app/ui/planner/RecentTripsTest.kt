@@ -34,6 +34,15 @@ class RecentTripsTest {
         assertEquals(list, RecentTrips.decode(RecentTrips.encode(list)))
     }
 
+    @Test fun lasRedesRetiradasSeQuitanDeLosTrayectos() {
+        val both = RecentTrip("Abando", listOf("renfe-cercanias" to "13200", "metro-bilbao" to "7"), "Santurtzi", listOf("renfe-cercanias" to "13400"))
+        val only = RecentTrip("Deustu", listOf("metro-bilbao" to "11"), "Santurtzi", listOf("renfe-cercanias" to "13400"))
+        assertEquals(
+            listOf(both.copy(originStops = listOf("renfe-cercanias" to "13200")), trip(1)),
+            RecentTrips.without(listOf(both, only, trip(1)), setOf("metro-bilbao")),
+        )
+    }
+
     @Test fun textoDanadoNoRompe() {
         assertEquals(emptyList<RecentTrip>(), RecentTrips.decode("basura|sin|formato"))
         assertEquals(emptyList<RecentTrip>(), RecentTrips.decode(""))

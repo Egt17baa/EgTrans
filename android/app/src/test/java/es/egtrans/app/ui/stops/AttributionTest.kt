@@ -19,7 +19,7 @@ class AttributionTest {
 
     @Test fun lasDemasNoLlevanEnlace() {
         assertNull(attributionLink("renfe-cercanias"))
-        assertNull(attributionLink("metro-bilbao"))
+        assertNull(attributionLink("metro-malaga"))
     }
 
     @Test fun losAutobusesDeValenciaCitanSuFuenteYNoAlMinisterio() {
@@ -47,7 +47,7 @@ class AttributionTest {
         val nap = setOf("ouigo", "metro-granada")
         val all = listOf(
             "renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "emt-madrid", "crtm-interurbanos",
-            "crtm-urbanos", "emt-valencia", "gva-autobuses", "fgv-metrovalencia", "metro-bilbao", "metro-malaga",
+            "crtm-urbanos", "emt-valencia", "gva-autobuses", "fgv-metrovalencia", "metro-malaga",
             "metro-sevilla", "fgc",
         )
         for (id in all - nap) assertTrue(id, "MITRAMS" !in attributionFor(id))

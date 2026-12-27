@@ -70,7 +70,7 @@ object PlannerFormat {
     fun networkHint(n: PlanNetwork): String = when (n) {
         PlanNetwork.ALL -> "Cercanías y metros, combinados."
         PlanNetwork.CERCANIAS -> "Cualquier núcleo de Cercanías."
-        PlanNetwork.METRO -> "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC."
+        PlanNetwork.METRO -> "Cualquier metro: Madrid, Valencia, Málaga, Sevilla, Granada y FGC."
         PlanNetwork.BUS -> "Autobuses de Madrid y de la Comunitat Valenciana."
     }
 

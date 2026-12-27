@@ -31,6 +31,9 @@ data class FavoriteStop(val feedId: String, val stopId: String, val name: String
     }
 }
 
+/** Redes retiradas del catálogo: sus favoritas y trayectos guardados ya no se pueden abrir. */
+val RETIRED_FEEDS = setOf("tmb-metro", "metro-bilbao")
+
 /** Secretos que la app guarda cifrados (nombre de campo = AAD del cifrado). */
 enum class Secret(val field: String, internal val key: Preferences.Key<String>, internal val legacyKey: Preferences.Key<String>) {
     EMT_PASSWORD("emt_password", stringPreferencesKey("emt_password_v2"), stringPreferencesKey("emt_password_enc")),
@@ -77,7 +80,7 @@ class SettingsStore(private val context: Context) {
     private val data get() = context.dataStore.data.onStart { ensureMigrated() }
 
     val favorites: Flow<List<FavoriteStop>> = data.map { p ->
-        p[K.favorites].orEmpty().mapNotNull(FavoriteStop::decode).sortedBy { it.name }
+        p[K.favorites].orEmpty().mapNotNull(FavoriteStop::decode).filter { it.feedId !in RETIRED_FEEDS }.sortedBy { it.name }
     }
 
     val emtEmail: Flow<String> = data.map { it[K.emtEmail].orEmpty() }
@@ -90,7 +93,7 @@ class SettingsStore(private val context: Context) {
     val daysAhead: Flow<Int> = data.map { it[K.daysAhead] ?: 3 }
 
     /** Trayectos buscados hace poco en el planificador (el último, primero). */
-    val recentTrips: Flow<List<RecentTrip>> = data.map { RecentTrips.decode(it[K.recentTrips].orEmpty()) }
+    val recentTrips: Flow<List<RecentTrip>> = data.map { RecentTrips.without(RecentTrips.decode(it[K.recentTrips].orEmpty()), RETIRED_FEEDS) }
 
     suspend fun addRecentTrip(t: RecentTrip) {
         context.dataStore.edit {

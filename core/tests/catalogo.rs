@@ -9,6 +9,11 @@ fn barcelona_metro_is_not_in_the_catalog() {
 }
 
 #[test]
+fn bilbao_metro_is_not_in_the_catalog() {
+    assert!(catalog::find("metro-bilbao").is_none());
+}
+
+#[test]
 fn opening_the_database_removes_networks_that_left_the_catalog() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("egtrans.sqlite");

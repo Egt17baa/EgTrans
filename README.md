@@ -15,7 +15,7 @@ interurbanos**.
 - **Llegadas en tiempo real** de Metro, Metro Ligero, interurbanos, urbanos y
   EMT con la previsión del CRTM, y de la EMT con tu cuenta gratuita de
   MobilityLabs si la tienes.
-- **Metros de otras ciudades:** Metrovalencia, Metro Bilbao, Metro de Málaga,
+- **Metros de otras ciudades:** Metrovalencia, Metro de Málaga,
   Metro de Sevilla, Metro de Granada y FGC.
 - **Planificador:** de una estación a otra con «Todo», «Cercanías» o «Metro»
   (cualquier metro), con transbordos a pie y hasta 5 alternativas y el
@@ -66,7 +66,7 @@ y OpenStreetMap/OpenFreeMap. Cobertura y limitaciones:
 |---|---|---|
 | Renfe Cercanías (toda España) | ✅ | ✅ posición, retraso, vía, avisos |
 | Renfe AVE / LD / MD | ✅ | ✅ posición y retraso |
-| Metro de Madrid | ✅ (frecuencias) | ✅ previsión del CRTM¹ |
+| Metro de Madrid | ⚠️ frecuencias aproximadas² | ✅ previsión del CRTM¹ |
 | Metro Ligero y Tranvía de Parla | ✅ | ✅ previsión del CRTM¹ |
 | EMT Madrid | ✅ | ✅ con tu cuenta MobilityLabs o previsión del CRTM¹ |
 | Interurbanos y urbanos de la Comunidad de Madrid | ✅ | ✅ previsión del CRTM¹ |
@@ -75,6 +75,9 @@ y OpenStreetMap/OpenFreeMap. Cobertura y limitaciones:
 
 ¹ Servicio público del CRTM sin documentar, sin clave: puede cambiar o dejar
 de funcionar. Se puede desactivar en Datos y ajustes. Powered by CRTM.
+
+² El CRTM ya no permite descargar el GTFS de Metro (27/12/2026). La app usa la
+última copia pública, de mayo de 2025, archivada por Mobility Database.
 
 ## Compilar
 

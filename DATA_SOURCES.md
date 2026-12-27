@@ -1,12 +1,13 @@
 # Fuentes de datos y condiciones de reutilización
 
 EgTrans **no aloja ni redistribuye** datos de transporte. Cada dispositivo
-descarga los datos directamente de la fuente oficial y los procesa en local
+descarga los datos directamente de la fuente oficial (o, si no los da, de una
+copia pública) y los procesa en local
 (se importan a SQLite y se combinan con el tiempo real). Por eso, a efectos de
 las licencias, la app muestra **datos explotados** (procesados), no datos en
 bruto.
 
-Condiciones revisadas el 12/12/2026. Vuelve a revisarlas antes de cada
+Condiciones revisadas el 12/12/2026 (Mobility Database, el 27/12/2026). Vuelve a revisarlas antes de cada
 publicación: los portales pueden cambiarlas.
 
 | Fuente | Qué datos | Condiciones | Atribución que muestra la app |
@@ -19,7 +20,7 @@ publicación: los portales pueden cambiarlas.
 | **Ajuntament de València** — [datos abiertos, «FGV estacions / estaciones»](https://opendata.vlci.valencia.es/dataset/fgv-estacions-estaciones) | Próximas salidas de cada estación de Metrovalencia (página `geoportal.valencia.es/…/salidas-metro.html`) | **CC BY 4.0**: reutilización comercial y no comercial citando la fuente. | «Próximas salidas: Ajuntament de València – Dades Obertes (CC BY 4.0)» |
 | **Ajuntament de València (EMT València)** — [datos abiertos, «Google Transit. Línies, parades, horaris d'autobusos de l'EMT»](https://opendata.vlci.valencia.es/dataset/google-transit-lines-stops-bus-schedules) | Horarios GTFS de los autobuses de la EMT de València | **CC BY 4.0** (ficha del conjunto en el portal). | «Fuente de los datos: Ajuntament de València – Dades Obertes. Licencia CC BY 4.0. Horarios modificados por EgTrans», con la fecha en que se obtuvieron |
 | **Generalitat Valenciana** — [dadesobertes.gva.es, «Itinerarios y horarios de los servicios de transporte público interurbano en autobús»](https://dadesobertes.gva.es/es/dataset/tra-hyr-atmv-horaris-i-rutes) | Horarios GTFS de los autobuses interurbanos de la Comunitat Valenciana (sin la zona metropolitana de Valencia); se publica cada día con los 10 días siguientes | **CC BY** (ficha del conjunto). | «Fuente de los datos: Generalitat Valenciana – Dades Obertes (dadesobertes.gva.es). Licencia CC BY 4.0. Horarios modificados por EgTrans», con la fecha en que se obtuvieron |
-| **Metro Bilbao** — [datos abiertos](https://www.metrobilbao.eus/es/open-data/dataset) ([guía de la API](https://www.metrobilbao.eus/es/open-data/dataset/api-guide)) | Horarios GTFS (`cms.metrobilbao.eus/es/get/open_data/horarios/es`) | Publicado en su portal de datos abiertos, sin clave. No se ha encontrado una licencia escrita junto al conjunto; el mismo GTFS está en el NAP (reutilización citando la fuente). **Pendiente de confirmar con Metro Bilbao.** | «Origen de los datos: Metro Bilbao (datos abiertos)» |
+| **Mobility Database** — [términos](https://mobilitydatabase.org/terms-and-conditions) | Copia de reserva de los GTFS de Metro de Madrid (CRTM) y de la EMT de València, solo si la fuente oficial no los da | El contenido de cada fichero conserva la licencia de su titular (CRTM; Ajuntament de València, CC BY 4.0). Sus términos no hablan expresamente de las copias descargables: **pendiente de confirmar**. | La del titular de los datos y, en la tarjeta de la red, el aviso de que es una copia |
 | **Metro de Málaga** — [GTFS](https://metromalaga.es/GTFS/GTFS_METRO_MALAGA.zip) | Horarios GTFS | Metro de Málaga enlaza un PDF «Acceso a datos públicos de Metro Málaga, licencia y condiciones de uso» que hoy da error 404. **Pendiente de revisar esas condiciones.** | «Origen de los datos: Metro de Málaga» |
 | **Metro de Sevilla** — [GTFS](https://metro-sevilla.es/google-transit/google_transit.zip) | Horarios GTFS (frecuencias) | Publicado por Metro de Sevilla en su web; el mismo conjunto figura en el NAP con su [licencia de datos](https://nap.transportes.gob.es/licencia-datos). | «Origen de los datos: Metro de Sevilla» |
 | **Metro de Granada (Junta de Andalucía)** — vía NAP | Horarios GTFS | Solo en el NAP, con la clave del usuario. [Licencia del NAP](https://nap.transportes.gob.es/licencia-datos). | «Powered by MITRAMS · datos explotados · Metro de Granada (Junta de Andalucía)» |
@@ -79,6 +80,20 @@ técnicos que no alteran el sentido de la información. A efectos de CC BY 4.0 s
 indican como modificación (sección 3(a)(1)(B)). Se siguen citando la fuente y
 la fecha de actualización.
 
+## Metro de Madrid: fuente oficial retirada
+
+Comprobado el 27/12/2026: el elemento de ArcGIS con el GTFS de Metro
+(`5c7f2951962540d69ffe8f640d94c246`) responde HTTP 403 y ya no sale en el
+buscador; los de Metro Ligero, EMT, interurbanos y urbanos siguen abiertos. No
+se conoce el motivo. La ficha de datos.comunidad.madrid enlaza al mismo
+elemento. La app intenta primero la dirección oficial y, si falla, baja la copia
+de Mobility Database (versión del CRTM del 27/05/2025, con el calendario
+caducado el 27/05/2026): los horarios son aproximados. Si el CRTM los vuelve a
+publicar en esa dirección, se usan los suyos sin cambiar la app.
+
+El NAP podría tener también este conjunto (fichero 1134 según Transitland), pero
+exige clave y no se ha podido comprobar.
+
 ## Línea 3 de Metro (itinerarios del CRTM)
 
 El GTFS de Metro del CRTM no se actualiza desde el 30/05/2025 y publica la
@@ -112,18 +127,18 @@ deja de hacerse. No se usa la API privada de la app de Metro de Madrid.
   abiertos; se lee al abrir la estación y cada 30 s mientras está en pantalla,
   enviando solo el código de la estación. Si la página cambia de formato, se
   muestra «sin previsión» y siguen los horarios.
-- **Bilbao, Málaga, Sevilla, Granada y FGC:** solo horarios programados (sin
-  tiempo real). Metro Bilbao publica las dos líneas como una sola ruta; la app
-  la muestra como «Metro Bilbao» con todos sus destinos. Del GTFS de FGC solo se
-  importan el metro y los trenes S y R.
+- **Málaga, Sevilla, Granada y FGC:** solo horarios programados (sin tiempo
+  real). Del GTFS de FGC solo se importan el metro y los trenes S y R.
+- **Bilbao:** retirado en la 0.10.0. Al actualizar, la app borra sus datos.
 - **Barcelona (TMB):** retirado en la 0.7.0. Al actualizar, la app borra sus
   datos y las claves guardadas.
 
 ## Fuentes no incluidas y por qué
 
-- **MetroBus y autobuses metropolitanos de Valencia (ATMV):** la Generalitat
-  los excluye de su conjunto de datos abiertos y no se ha encontrado otro GTFS
-  público sin clave.
+- **MetroBus y autobuses metropolitanos de Valencia (ATMV), TRAM d'Alacant y
+  TRAM de Barcelona:** hay un GTFS descargable sin clave, pero no se ha
+  encontrado una licencia escrita que permita reutilizarlo (27/12/2026). La
+  Generalitat excluye los de la ATMV de su conjunto de datos abiertos.
 
 - **ADIF:** no publica una API abierta de circulaciones en tiempo real. La
   posición de los trenes de Renfe llega por el GTFS-RT de Renfe.

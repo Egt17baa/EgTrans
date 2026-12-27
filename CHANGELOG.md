@@ -1,6 +1,28 @@
 # Cambios
 
-## v0.9.1 — Sin publicar
+## v0.10.0 — Sin publicar
+
+- **Metro de Madrid vuelve a descargarse.** El CRTM ha retirado el acceso
+  público a los horarios de Metro (responde HTTP 403, comprobado el
+  27/12/2026) y la app no podía bajarlos. Ahora prueba primero la fuente
+  oficial y, si no los da, usa la última copia pública, archivada por Mobility
+  Database (publicada por el CRTM el 27/05/2025): la tarjeta de la red avisa de
+  que es una copia y de que los horarios son aproximados. El tiempo real del
+  CRTM sigue funcionando.
+- **EMT València** también tiene copia de reserva, por si falla su portal. La
+  copia nunca sustituye a unos horarios oficiales que aún sirven.
+- **En directo:** si Renfe deja de dar solo la posición de los trenes, la app ya
+  no dice «Ahora no circula ningún tren»: enseña las últimas posiciones durante
+  2 minutos y después avisa del fallo.
+- **Mensajes:** si una fuente sin clave rechaza la descarga, ya no se culpa a
+  «la clave o la cuenta».
+- PRIVACY.md: versión 11.
+
+### Retirado
+- **Metro Bilbao:** se quita de la app. Al actualizar se borran sus horarios y
+  dejan de verse sus paradas favoritas y sus trayectos recientes.
+
+## v0.9.1 — 14/12/2026
 
 - **En directo, sin trenes:** cuando Renfe no informa de ningún tren en
   circulación, la pantalla lo dice claramente («Ahora no circula ningún tren»)

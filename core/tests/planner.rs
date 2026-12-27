@@ -746,7 +746,6 @@ fn planner_networks_come_from_the_catalog() {
         "crtm-metro",
         "crtm-metro-ligero",
         "fgv-metrovalencia",
-        "metro-bilbao",
         "metro-malaga",
         "metro-sevilla",
         "metro-granada",

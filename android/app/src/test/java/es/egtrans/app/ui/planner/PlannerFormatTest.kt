@@ -48,7 +48,7 @@ class PlannerFormatTest {
         assertEquals("Cercanías", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
         assertEquals("Metro", PlannerFormat.networkLabel(uniffi.egtrans_core.PlanNetwork.METRO))
         assertEquals(
-            "Cualquier metro: Madrid, Valencia, Bilbao, Málaga, Sevilla, Granada y FGC.",
+            "Cualquier metro: Madrid, Valencia, Málaga, Sevilla, Granada y FGC.",
             PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.METRO),
         )
         assertEquals("Cualquier núcleo de Cercanías.", PlannerFormat.networkHint(uniffi.egtrans_core.PlanNetwork.CERCANIAS))
@@ -76,7 +76,7 @@ class PlannerFormatTest {
 
     @Test fun lasSugerenciasDicenDeQueRedSon() {
         assertEquals("Metro de Madrid · Cercanías", PlannerFormat.networksText(hit("Sol", "crtm-metro", "renfe-cercanias", "crtm-metro")))
-        assertEquals("Metro Bilbao", PlannerFormat.networksText(hit("Abando", "metro-bilbao")))
+        assertEquals("Metro de Málaga", PlannerFormat.networksText(hit("El Perchel", "metro-malaga")))
     }
 
     @Test fun sinElegirSugerenciaSeUsaLaQueCoincide() {

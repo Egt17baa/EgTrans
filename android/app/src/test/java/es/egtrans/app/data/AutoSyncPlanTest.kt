@@ -15,7 +15,7 @@ class AutoSyncPlanTest {
     private val catalog = listOf(
         feed("renfe-cercanias"), feed("renfe-ld"), feed("crtm-metro"), feed("crtm-metro-ligero"),
         feed("fgv-metrovalencia"), feed("metro-granada", requiresKey = true), feed("ouigo", requiresKey = true),
-        feed("metro-bilbao"),
+        feed("metro-malaga"),
         feed("emt-madrid"), feed("crtm-interurbanos"),
     )
 
@@ -32,7 +32,7 @@ class AutoSyncPlanTest {
         val plan = planAutoSync(input())
         // Con wifi se baja todo lo que no pide clave, empezando por trenes y metros.
         assertEquals(
-            listOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao", "emt-madrid", "crtm-interurbanos"),
+            listOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-malaga", "emt-madrid", "crtm-interurbanos"),
             plan.download,
         )
         assertTrue(plan.markInitialDone)
@@ -55,7 +55,7 @@ class AutoSyncPlanTest {
         val feeds = catalog.map { if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today.plusDays(5)) else it }
         val plan = planAutoSync(input(feeds))
         assertFalse("crtm-metro" in plan.download)
-        // Las 4 iniciales que faltan y, con wifi, Metro Bilbao y los autobuses.
+        // Las 4 iniciales que faltan y, con wifi, Metro de Málaga y los autobuses.
         assertEquals(7, plan.download.size)
     }
 
@@ -68,8 +68,8 @@ class AutoSyncPlanTest {
     @Test fun todoLoQueNoPideClaveSeBajaSoloConWifi() {
         // También para quien ya tenía la app (descarga inicial hecha): metros y autobuses.
         val download = planAutoSync(input(initialDone = true)).download
-        for (id in listOf("metro-bilbao", "emt-madrid", "crtm-interurbanos")) assertTrue(id, id in download)
-        assertFalse("metro-bilbao" in planAutoSync(input(initialDone = true, deleted = setOf("metro-bilbao"))).download)
+        for (id in listOf("metro-malaga", "emt-madrid", "crtm-interurbanos")) assertTrue(id, id in download)
+        assertFalse("metro-malaga" in planAutoSync(input(initialDone = true, deleted = setOf("metro-malaga"))).download)
         assertTrue(planAutoSync(input(initialDone = true, unmetered = false)).download.isEmpty())
     }
 
@@ -193,7 +193,7 @@ class AutoSyncPlanTest {
         // Un día después ya toca.
         val later = catalog.map { it.copy(installed = true, windowEnd = today.plusDays(1)) }
         assertEquals(
-            setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-bilbao", "emt-madrid", "crtm-interurbanos"),
+            setOf("renfe-cercanias", "renfe-ld", "crtm-metro", "crtm-metro-ligero", "fgv-metrovalencia", "metro-malaga", "emt-madrid", "crtm-interurbanos"),
             planAutoSync(input(later, initialDone = true)).download.toSet(),
         )
     }
@@ -231,10 +231,10 @@ class AutoSyncPlanTest {
     }
 
     @Test fun unaRedRechazadaNoSeBajaSolaHastaQuePasaElEnfriamiento() {
-        val feeds = catalog.map { if (it.id == "metro-bilbao") it.copy(rejectedUntil = today.plusDays(3)) else it }
-        assertFalse("metro-bilbao" in planAutoSync(input(feeds, initialDone = true)).download)
-        val later = catalog.map { if (it.id == "metro-bilbao") it.copy(rejectedUntil = today) else it }
-        assertTrue("metro-bilbao" in planAutoSync(input(later, initialDone = true)).download)
+        val feeds = catalog.map { if (it.id == "metro-malaga") it.copy(rejectedUntil = today.plusDays(3)) else it }
+        assertFalse("metro-malaga" in planAutoSync(input(feeds, initialDone = true)).download)
+        val later = catalog.map { if (it.id == "metro-malaga") it.copy(rejectedUntil = today) else it }
+        assertTrue("metro-malaga" in planAutoSync(input(later, initialDone = true)).download)
         // Tampoco se actualiza sola una red instalada que caduca.
         val installed = catalog.map {
             if (it.id == "crtm-metro") it.copy(installed = true, windowEnd = today, rejectedUntil = today.plusDays(2)) else it
