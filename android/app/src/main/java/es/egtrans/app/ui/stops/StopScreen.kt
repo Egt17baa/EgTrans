@@ -335,7 +335,7 @@ private fun DepartureRow(d: Departure, now: Long, onClick: () -> Unit) {
 fun attributionLink(feedId: String): String? = when {
     feedId in setOf("fgc", "emt-valencia", "gva-autobuses") -> "https://creativecommons.org/licenses/by/4.0/deed.es"
     feedId.startsWith("renfe") || feedId.startsWith("crtm") || feedId == "emt-madrid" -> null
-    feedId in setOf("fgv-metrovalencia", "metro-bilbao", "metro-malaga", "metro-sevilla") -> null
+    feedId in setOf("fgv-metrovalencia", "metro-malaga", "metro-sevilla") -> null
     else -> "https://www.transportes.gob.es"
 }
 
@@ -345,7 +345,6 @@ fun attributionFor(feedId: String): String = when {
     feedId == "emt-madrid" -> "Powered by EMT de Madrid y CRTM · datos explotados por EgTrans."
     feedId.startsWith("crtm") -> "Powered by CRTM (www.crtm.es) · datos explotados por EgTrans."
     feedId == "fgv-metrovalencia" -> "Origen de los datos: FGV. Próximas salidas: Ajuntament de València (CC BY 4.0). Datos procesados por EgTrans."
-    feedId == "metro-bilbao" -> "Origen de los datos: Metro Bilbao (datos abiertos). Datos procesados por EgTrans."
     feedId == "metro-malaga" -> "Origen de los datos: Metro de Málaga. Datos procesados por EgTrans."
     feedId == "metro-sevilla" -> "Origen de los datos: Metro de Sevilla. Datos procesados por EgTrans."
     feedId == "metro-granada" -> "Powered by MITRAMS (www.transportes.gob.es) · Metro de Granada (Junta de Andalucía) · datos explotados por EgTrans."

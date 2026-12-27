@@ -5,6 +5,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class FeedNotesTest {
+    @Test fun laCopiaDeReservaSeAvisa() {
+        val note = feedNotes(0, null, today, autoRetry = true, fromMirror = true).single()
+        assertEquals(true, "copia pública archivada" in note && "Mobility Database" in note)
+    }
+
     private val today = LocalDate.of(2026, 12, 13)
 
     @Test fun sinNadaQueAvisar() {

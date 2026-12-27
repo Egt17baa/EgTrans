@@ -16,6 +16,16 @@ object RecentTrips {
     fun add(list: List<RecentTrip>, trip: RecentTrip): List<RecentTrip> =
         (listOf(trip) + list.filterNot { it.originStops == trip.originStops && it.destStops == trip.destStops }).take(MAX)
 
+    /**
+     * Sin las estaciones de unas redes. Un lugar puede juntar varias (Cercanías y metro):
+     * el trayecto solo se quita si su origen o su destino se queda sin ninguna.
+     */
+    fun without(list: List<RecentTrip>, feeds: Set<String>): List<RecentTrip> = list.mapNotNull { t ->
+        val origin = t.originStops.filter { it.first !in feeds }
+        val dest = t.destStops.filter { it.first !in feeds }
+        if (origin.isEmpty() || dest.isEmpty()) null else t.copy(originStops = origin, destStops = dest)
+    }
+
     // Trayectos separados por saltos de línea, campos por «|», paradas por «;» y red y
     // parada por «,». Esos caracteres y «\» se escapan dentro de cada valor.
     private fun esc(s: String) = buildString {

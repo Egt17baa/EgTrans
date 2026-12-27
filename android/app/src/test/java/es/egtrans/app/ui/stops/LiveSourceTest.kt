@@ -51,7 +51,7 @@ class LiveSourceTest {
     @Test fun laClaveDelNapSoloSeUsaEnSusRedes() {
         assertEquals(true, usesNapKey("ouigo"))
         assertEquals(true, usesNapKey("metro-granada"))
-        for (f in listOf("crtm-metro", "fgv-metrovalencia", "metro-bilbao", "fgc", "tmb-metro")) {
+        for (f in listOf("crtm-metro", "fgv-metrovalencia", "metro-malaga", "fgc", "tmb-metro")) {
             assertEquals(f, false, usesNapKey(f))
         }
     }

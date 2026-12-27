@@ -218,7 +218,7 @@ fn live_arrivals_need_a_supported_feed() {
     // Un feed sin tiempo real, o una estación de Valencia con un código raro.
     for (feed, stop) in [
         ("renfe-ld", "17000"),
-        ("metro-bilbao", "1"),
+        ("metro-malaga", "1"),
         ("fgv-metrovalencia", "../24"),
     ] {
         let err = engine

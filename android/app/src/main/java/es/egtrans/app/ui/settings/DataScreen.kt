@@ -157,7 +157,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                 }
             }
             Text(
-                "Los horarios se descargan directamente de las fuentes oficiales de datos abiertos y se guardan en el móvil. " +
+                "Los horarios se descargan directamente de las fuentes oficiales de datos abiertos (o de una copia pública, si la oficial no los da) y se guardan en el móvil. " +
                     "El tiempo real se consulta cada vez que abres una pantalla. No hay servidor intermedio.",
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -173,6 +173,7 @@ fun DataScreen(repo: Repository, settings: SettingsStore, onOpenLicenses: () -> 
                         today = LocalDate.now(ZoneId.of("Europe/Madrid")),
                         // Las del NAP nunca se bajan solas, ni nada con la descarga automática apagada.
                         autoRetry = autoOn && !f.requiresNapKey,
+                        fromMirror = f.fromMirror,
                     ),
                     onSync = { sync(f) },
                     onCancel = { cancel() },

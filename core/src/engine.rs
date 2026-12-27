@@ -32,7 +32,7 @@ use crate::itineraries;
 use crate::model::*;
 use crate::queries;
 use crate::realtime::{self, RtSnapshot};
-use crate::timeutil::{date_to_int, local_date, now_epoch};
+use crate::timeutil::{add_days, date_to_int, local_date, now_epoch};
 
 /// Segundos durante los que se reutiliza una lectura de tiempo real.
 const RT_TTL: i64 = 20;
@@ -51,7 +51,17 @@ struct Keep {
         Vec<itineraries::ItineraryStop>,
         Vec<itineraries::StationInfo>,
     ),
+    /// Los datos vienen de la copia de reserva, no de la fuente oficial.
+    from_mirror: bool,
 }
+
+/// Días que deben quedar de horarios para no recurrir a la copia de reserva: por
+/// encima, lo descargado sirve y puede ser más nuevo que la copia. Es el mismo
+/// margen con el que la app actualiza sola.
+const MIRROR_MARGIN_DAYS: i64 = 1;
+
+/// Tiempo máximo que se enseñan las últimas posiciones de los trenes si Renfe deja de darlas.
+const POSITIONS_MAX_AGE: i64 = 120;
 
 #[derive(uniffi::Object)]
 pub struct EgTrans {
@@ -87,12 +97,62 @@ impl EgTrans {
         Arc::new(e)
     }
 
+    /// Descarga la fuente oficial y, si no da los datos, la copia de reserva.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_or_mirror(
+        &self,
+        feed_id: &str,
+        url: &str,
+        mirror: Option<&str>,
+        headers: &[(&str, &str)],
+        days_ahead: u32,
+        listener: &dyn SyncListener,
+        cancel: Option<&Arc<CancelToken>>,
+    ) -> Result<ImportStats> {
+        let err = match self.sync_from(feed_id, url, headers, false, days_ahead, listener, cancel) {
+            // Sin clave de por medio, un 401 o un 403 no es culpa del usuario.
+            Err(CoreError::Auth { .. }) if headers.is_empty() => CoreError::Auth {
+                msg: "la fuente oficial ya no permite descargar estos datos".into(),
+            },
+            Err(e) => e,
+            ok => return ok,
+        };
+        let unavailable = matches!(
+            err,
+            CoreError::Network { .. } | CoreError::Auth { .. } | CoreError::Data { .. }
+        );
+        let Some(mirror) = mirror.filter(|_| unavailable && self.needs_mirror(feed_id)) else {
+            return Err(err);
+        };
+        match self.sync_from(feed_id, mirror, &[], true, days_ahead, listener, cancel) {
+            Err(CoreError::Cancelled) => Err(CoreError::Cancelled),
+            // Se cuenta lo que pasó con la fuente oficial, que es lo que hay que arreglar.
+            Err(_) => Err(err),
+            ok => ok,
+        }
+    }
+
+    /// ¿Hace falta la copia de reserva? No si lo descargado de la fuente oficial
+    /// sigue sirviendo: la copia puede ser más vieja.
+    fn needs_mirror(&self, feed_id: &str) -> bool {
+        let limit = date_to_int(add_days(local_date(now()), MIRROR_MARGIN_DAYS));
+        lock(&self.conn)
+            .query_row(
+                "SELECT approx_calendar OR from_mirror OR window_end <= ?2 FROM feeds WHERE feed = ?1",
+                params![feed_id, limit],
+                |r| r.get(0),
+            )
+            .unwrap_or(true)
+    }
+
     /// Descarga `url` (continuando lo que quedó a medias) e importa el feed.
+    #[allow(clippy::too_many_arguments)]
     fn sync_from(
         &self,
         feed_id: &str,
         url: &str,
         headers: &[(&str, &str)],
+        from_mirror: bool,
         days_ahead: u32,
         listener: &dyn SyncListener,
         cancel: Option<&Arc<CancelToken>>,
@@ -101,6 +161,7 @@ impl EgTrans {
         let resumed = self.fetch(&part, url, headers, listener, cancel)?;
         let keep = Keep {
             itineraries: self.itineraries_to_keep(feed_id, true, listener),
+            from_mirror,
         };
         let mut res = self.import_file(feed_id, &part.file, days_ahead, listener, &keep, cancel);
         if resumed && matches!(res, Err(CoreError::Data { .. })) {
@@ -190,6 +251,15 @@ impl EgTrans {
     /// Instantánea de tiempo real; ante un fallo de red devuelve la última
     /// buena (si la hay) para no dejar la pantalla vacía.
     fn snapshot(&self, network: RailNetwork, force: bool) -> Result<Arc<RtSnapshot>> {
+        self.snapshot_from(network, network.urls(), force)
+    }
+
+    fn snapshot_from(
+        &self,
+        network: RailNetwork,
+        urls: &[&str],
+        force: bool,
+    ) -> Result<Arc<RtSnapshot>> {
         let t = now();
         if !force {
             if let Some(s) = lock(&self.rt).get(&network) {
@@ -204,7 +274,7 @@ impl EgTrans {
         };
         let mut last_err = None;
         let mut ok = 0;
-        for url in network.urls() {
+        for url in urls {
             match self
                 .http
                 .get_string(url, Duration::from_secs(25))
@@ -213,6 +283,9 @@ impl EgTrans {
                 Ok(msg) => {
                     snap.merge(msg);
                     ok += 1;
+                    if url.contains("vehicle_positions") {
+                        snap.positions_at = Some(t);
+                    }
                 }
                 Err(e) => last_err = Some(e),
             }
@@ -229,6 +302,19 @@ impl EgTrans {
                 return Ok(Arc::clone(old));
             }
             return Err(last_err.unwrap_or_else(|| CoreError::data("sin datos")));
+        }
+        if snap.positions_at.is_none() {
+            // Solo han fallado las posiciones: valen las últimas si son recientes.
+            // Una lista vacía parecería que no circula ningún tren.
+            if let Some(old) = lock(&self.rt).get(&network) {
+                if old
+                    .positions_at
+                    .is_some_and(|at| t - at <= POSITIONS_MAX_AGE)
+                {
+                    snap.vehicles = old.vehicles.clone();
+                    snap.positions_at = old.positions_at;
+                }
+            }
         }
         let snap = Arc::new(snap);
         lock(&self.rt).insert(network, Arc::clone(&snap));
@@ -262,7 +348,13 @@ impl EgTrans {
             days_ahead,
             &progress,
             def.route_types,
-            &|tx| itineraries::store_in(tx, feed_id, &keep.itineraries.0, &keep.itineraries.1),
+            &|tx| {
+                tx.execute(
+                    "UPDATE feeds SET from_mirror = ?2 WHERE feed = ?1",
+                    params![feed_id, keep.from_mirror],
+                )?;
+                itineraries::store_in(tx, feed_id, &keep.itineraries.0, &keep.itineraries.1)
+            },
             cancel.cloned(),
         )?;
         Ok(stats)
@@ -350,23 +442,25 @@ impl EgTrans {
     pub fn feeds(&self) -> Result<Vec<FeedInfo>> {
         let conn = lock(&self.conn);
         let mut st = conn.prepare(
-            "SELECT imported_at, approx_calendar, skipped_rows FROM feeds WHERE feed = ?1",
+            "SELECT imported_at, approx_calendar, skipped_rows, from_mirror FROM feeds WHERE feed = ?1",
         )?;
         catalog::FEEDS
             .iter()
             .map(|f| {
                 let mut info = f.info();
-                if let Ok((at, approx, skipped)) = st.query_row([f.id], |r| {
+                if let Ok((at, approx, skipped, mirror)) = st.query_row([f.id], |r| {
                     Ok((
                         r.get::<_, i64>(0)?,
                         r.get::<_, bool>(1)?,
                         r.get::<_, i64>(2)?,
+                        r.get::<_, bool>(3)?,
                     ))
                 }) {
                     info.installed = true;
                     info.imported_at = Some(at);
                     info.approximate_calendar = approx;
                     info.skipped_rows = u64::try_from(skipped).unwrap_or(0);
+                    info.from_mirror = mirror;
                 }
                 Ok(info)
             })
@@ -397,9 +491,10 @@ impl EgTrans {
             (Some(k), true) => vec![("ApiKey", k.as_str())],
             _ => vec![],
         };
-        let res = self.sync_from(
+        let res = self.sync_or_mirror(
             &feed_id,
             def.url,
+            def.mirror(),
             &headers,
             days_ahead,
             listener.as_ref(),
@@ -421,6 +516,7 @@ impl EgTrans {
         // Sin red: se conservan los recorridos de Metro guardados.
         let keep = Keep {
             itineraries: self.itineraries_to_keep(&feed_id, false, listener.as_ref()),
+            from_mirror: false,
         };
         let res = self.import_file(
             &feed_id,
@@ -577,6 +673,7 @@ impl EgTrans {
     /// Trenes de Renfe circulando ahora mismo.
     pub fn live_trains(&self, network: RailNetwork, force_refresh: bool) -> Result<Vec<LiveTrain>> {
         let snap = self.snapshot(network, force_refresh)?;
+        require_positions(&snap)?;
         queries::live_trains(&lock(&self.conn), network, &snap)
     }
 
@@ -760,6 +857,17 @@ impl EgTrans {
         cache.put(owner, tok.clone(), ttl, t);
         Ok(tok)
     }
+}
+
+/// Sin posiciones no se puede decir qué trenes circulan: es un fallo de red, no
+/// que no haya trenes.
+fn require_positions(snap: &RtSnapshot) -> Result<()> {
+    if snap.positions_at.is_some() {
+        return Ok(());
+    }
+    Err(CoreError::Network {
+        msg: "Renfe no da ahora la posición de los trenes".into(),
+    })
 }
 
 /// Una descarga a medias se continúa durante un día; después se empieza de cero.
@@ -1064,7 +1172,7 @@ mod tests {
         listener: Box<dyn SyncListener>,
         cancel: Option<Arc<CancelToken>>,
     ) -> Result<ImportStats> {
-        e.sync_from(FEED, url, &[], 3, listener.as_ref(), cancel.as_ref())
+        e.sync_from(FEED, url, &[], false, 3, listener.as_ref(), cancel.as_ref())
     }
 
     #[test]
@@ -1275,7 +1383,15 @@ mod tests {
         let e = engine(dir.path());
         let body = gtfs("Nueva");
         let (url, _) = server(1, move |_| cut(&body, body.len() / 2, "ETag: \"v1\"\r\n"));
-        let r = e.sync_from(FEED, &url, &[("ApiKey", "CLAVE-SECRETA")], 3, &Quiet, None);
+        let r = e.sync_from(
+            FEED,
+            &url,
+            &[("ApiKey", "CLAVE-SECRETA")],
+            false,
+            3,
+            &Quiet,
+            None,
+        );
         assert!(r.is_err());
         let meta =
             std::fs::read_to_string(dir.path().join(format!("{FEED}.download.json"))).unwrap();
@@ -1526,5 +1642,112 @@ mod tests {
             lock(&e.conn).is_autocommit(),
             "la conexión se quedó dentro de la transacción"
         );
+    }
+
+    fn status(code: &str) -> Vec<u8> {
+        format!("HTTP/1.1 {code}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    }
+
+    fn with_mirror(e: &EgTrans, url: &str, mirror: &str) -> Result<ImportStats> {
+        e.sync_or_mirror(FEED, url, Some(mirror), &[], 3, &Quiet, None)
+    }
+
+    fn info(e: &EgTrans) -> FeedInfo {
+        e.feeds()
+            .unwrap()
+            .into_iter()
+            .find(|f| f.id == FEED)
+            .unwrap()
+    }
+
+    #[test]
+    fn a_withdrawn_source_falls_back_to_the_mirror() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let (gone, _) = server(1, |_| status("403 Forbidden"));
+        let (mirror, _) = server(1, |_| ok(&gtfs("Copia"), ""));
+        with_mirror(&e, &gone, &mirror).unwrap();
+        assert_eq!(stop_name(&e).as_deref(), Some("Copia"));
+        assert!(info(&e).from_mirror);
+        // Si la fuente oficial vuelve, manda ella y se quita la marca.
+        let (back, _) = server(1, |_| ok(&gtfs("Oficial"), ""));
+        with_mirror(&e, &back, "http://127.0.0.1:1/").unwrap();
+        assert_eq!(stop_name(&e).as_deref(), Some("Oficial"));
+        assert!(!info(&e).from_mirror);
+    }
+
+    #[test]
+    fn the_mirror_never_replaces_official_data_still_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let (good, _) = server(1, |_| ok(&gtfs("Oficial"), ""));
+        with_mirror(&e, &good, "http://127.0.0.1:1/").unwrap();
+        let (down, _) = server(1, |_| status("503 Service Unavailable"));
+        let (mirror, asked) = server(1, |_| ok(&gtfs("Copia"), ""));
+        assert!(matches!(
+            with_mirror(&e, &down, &mirror),
+            Err(CoreError::Network { .. })
+        ));
+        assert!(asked.try_recv().is_err(), "no se pide la copia");
+        assert_eq!(stop_name(&e).as_deref(), Some("Oficial"));
+        // Cuando esos horarios se acaban, sí.
+        lock(&e.conn)
+            .execute("UPDATE feeds SET window_end = 20200101", [])
+            .unwrap();
+        let (down, _) = server(1, |_| status("503 Service Unavailable"));
+        with_mirror(&e, &down, &mirror).unwrap();
+        assert_eq!(stop_name(&e).as_deref(), Some("Copia"));
+    }
+
+    #[test]
+    fn if_the_mirror_fails_too_the_error_is_about_the_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let (gone, _) = server(1, |_| status("403 Forbidden"));
+        let (mirror, _) = server(1, |_| status("500 Error"));
+        let r = with_mirror(&e, &gone, &mirror);
+        assert!(
+            matches!(&r, Err(CoreError::Auth { msg }) if msg.contains("ya no permite") && !msg.contains("clave")),
+            "{r:?}"
+        );
+    }
+
+    #[test]
+    fn missing_positions_are_not_an_empty_network() {
+        let dir = tempfile::tempdir().unwrap();
+        let e = engine(dir.path());
+        let n = RailNetwork::Cercanias;
+        let updates = || {
+            server(1, |_| {
+                ok(br#"{"header":{"timestamp":"1"},"entity":[]}"#, "")
+            })
+            .0
+        };
+        let positions = |body: &'static [u8]| {
+            let (u, _) = server(1, move |_| ok(body, ""));
+            u.replace("gtfs.zip", "vehicle_positions.json")
+        };
+        let down = "http://127.0.0.1:1/vehicle_positions.json";
+        // Nunca se han tenido posiciones: error, no «ningún tren».
+        let s = e.snapshot_from(n, &[&updates(), down], true).unwrap();
+        assert!(matches!(
+            require_positions(&s),
+            Err(CoreError::Network { .. })
+        ));
+        // Con posiciones, se usan; si fallan luego, valen las recientes.
+        let one = br#"{"entity":[{"id":"1","vehicle":{"trip":{"tripId":"T"},"position":{"latitude":40.0,"longitude":-3.0}}}]}"#;
+        let s = e
+            .snapshot_from(n, &[&updates(), &positions(one)], true)
+            .unwrap();
+        assert_eq!(s.vehicles.len(), 1);
+        let s = e.snapshot_from(n, &[&updates(), down], true).unwrap();
+        assert_eq!(s.vehicles.len(), 1);
+        require_positions(&s).unwrap();
+        // Una lista vacía de verdad no es un error.
+        let s = e
+            .snapshot_from(n, &[&updates(), &positions(br#"{"entity":[]}"#)], true)
+            .unwrap();
+        assert!(s.vehicles.is_empty());
+        require_positions(&s).unwrap();
     }
 }

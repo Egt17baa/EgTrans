@@ -54,6 +54,9 @@ pub struct FeedInfo {
     /// Rellenado por el motor: filas de la fuente que no se importaron por no
     /// ser válidas en la última descarga.
     pub skipped_rows: u64,
+    /// Rellenado por el motor: los datos vienen de la copia de reserva
+    /// ([`FeedDef::mirror`]) porque la fuente oficial no los dio.
+    pub from_mirror: bool,
 }
 
 /// Una fuente del catálogo.
@@ -226,19 +229,6 @@ pub const FEEDS: &[FeedDef] = &[
         license: "Datos públicos de FGV; próximas salidas con licencia CC BY 4.0 del Ajuntament de València",
     },
     FeedDef {
-        id: "metro-bilbao",
-        name: "Metro Bilbao",
-        operator: "Metro Bilbao",
-        mode: TransportMode::Metro,
-        realtime: RealtimeKind::None,
-        url: "https://cms.metrobilbao.eus/es/get/open_data/horarios/es",
-        approx_size_mb: 3,
-        requires_nap_key: false,
-        route_types: &[],
-        attribution: "Origen de los datos: Metro Bilbao (datos abiertos)",
-        license: "Datos abiertos de Metro Bilbao, sin licencia escrita (pendiente de confirmar)",
-    },
-    FeedDef {
         id: "metro-malaga",
         name: "Metro de Málaga",
         operator: "Metro de Málaga",
@@ -298,6 +288,18 @@ pub fn find(id: &str) -> Option<&'static FeedDef> {
 }
 
 impl FeedDef {
+    /// Copia pública del mismo fichero oficial, para cuando la fuente no lo da.
+    /// Es el archivo histórico de Mobility Database, que guarda el fichero tal
+    /// como lo publicó el operador (con la licencia del operador).
+    pub fn mirror(&self) -> Option<&'static str> {
+        match self.id {
+            // El CRTM retiró el acceso público a su GTFS de Metro (HTTP 403,
+            // comprobado el 27/12/2026). La copia es la última versión publicada.
+            "crtm-metro" => Some("https://files.mobilitydatabase.org/mdb-794/latest.zip"),
+            "emt-valencia" => Some("https://files.mobilitydatabase.org/mdb-795/latest.zip"),
+            _ => None,
+        }
+    }
     pub fn info(&self) -> FeedInfo {
         FeedInfo {
             id: self.id.into(),
@@ -314,6 +316,7 @@ impl FeedDef {
             imported_at: None,
             approximate_calendar: false,
             skipped_rows: 0,
+            from_mirror: false,
         }
     }
 }
@@ -338,5 +341,16 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), FEEDS.len());
+    }
+
+    #[test]
+    fn mirrors_are_public_and_secure() {
+        for f in FEEDS {
+            // Una copia pública no puede necesitar la clave del usuario.
+            assert!(f.mirror().is_none() || !f.requires_nap_key, "{}", f.id);
+            for u in [Some(f.url), f.mirror()].into_iter().flatten() {
+                assert!(u.starts_with("https://"), "{u}");
+            }
+        }
     }
 }

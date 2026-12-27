@@ -16,7 +16,8 @@ CREATE TABLE IF NOT EXISTS feeds(
     window_start INTEGER NOT NULL,
     window_end INTEGER NOT NULL,
     approx_calendar INTEGER NOT NULL DEFAULT 0,
-    skipped_rows INTEGER NOT NULL DEFAULT 0
+    skipped_rows INTEGER NOT NULL DEFAULT 0,
+    from_mirror INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS stops(
     feed TEXT NOT NULL,
@@ -124,13 +125,17 @@ pub fn open(path: &Path) -> Result<Connection> {
 
 /// Columnas añadidas después de crear la tabla en versiones anteriores.
 fn add_missing_columns(conn: &Connection) -> Result<()> {
-    let has: bool = conn.query_row(
-        "SELECT COUNT(*) > 0 FROM pragma_table_info('feeds') WHERE name = 'skipped_rows'",
-        [],
-        |r| r.get(0),
-    )?;
-    if !has {
-        conn.execute_batch("ALTER TABLE feeds ADD COLUMN skipped_rows INTEGER NOT NULL DEFAULT 0")?;
+    for column in ["skipped_rows", "from_mirror"] {
+        let has: bool = conn.query_row(
+            "SELECT COUNT(*) > 0 FROM pragma_table_info('feeds') WHERE name = ?1",
+            [column],
+            |r| r.get(0),
+        )?;
+        if !has {
+            conn.execute_batch(&format!(
+                "ALTER TABLE feeds ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+            ))?;
+        }
     }
     Ok(())
 }

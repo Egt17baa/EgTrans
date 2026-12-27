@@ -257,6 +257,8 @@ pub struct RtSnapshot {
     pub feed_timestamp: Option<i64>,
     pub trips: HashMap<String, TripRt>,
     pub vehicles: Vec<VehicleRt>,
+    /// Hora en que se leyeron las posiciones (`None`: la fuente no las dio).
+    pub positions_at: Option<i64>,
     pub alerts: Vec<AlertRt>,
 }
 

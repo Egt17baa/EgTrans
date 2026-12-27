@@ -1,6 +1,6 @@
 # Política de privacidad de EgTrans
 
-Fecha: 13/12/2026 · Versión 10
+Fecha: 27/12/2026 · Versión 11
 
 EgTrans es una app de código abierto **sin servidor propio**. Los autores de
 EgTrans **no reciben, guardan ni tratan** ningún dato personal tuyo: todo se
@@ -11,7 +11,7 @@ que corresponda.
 
 | Dato | Para qué | Dónde se guarda | A quién se envía |
 |---|---|---|---|
-| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV, Metro Bilbao, Metro de Málaga, Metro de Sevilla, FGC, el Ajuntament de València (`opendata.vlci.valencia.es`) o la Generalitat Valenciana (`dadesobertes.gva.es`) |
+| Horarios y paradas | Consultas sin conexión | Solo en tu móvil (base de datos local) | Se descargan de Renfe, CRTM, NAP, FGV, Metro de Málaga, Metro de Sevilla, FGC, el Ajuntament de València (`opendata.vlci.valencia.es`) o la Generalitat Valenciana (`dadesobertes.gva.es`); si la fuente de Metro de Madrid o de la EMT de València no los da, de Mobility Database (`files.mobilitydatabase.org`) |
 | Ubicación (opcional, solo si pulsas «Paradas cercanas» o, en el planificador, «Estación cercana como origen») | Buscar paradas o estaciones a tu alrededor | No se guarda | A nadie: el cálculo se hace en el móvil |
 | Paradas favoritas | Acceso rápido | Solo en tu móvil | A nadie |
 | Trayectos del planificador (origen, destino y los 5 últimos trayectos) | Calcular el viaje y repetirlo con un toque | Los 5 últimos, solo en tu móvil; se borran al borrar los datos de la app o desinstalarla | A nadie: el planificador calcula todo en el móvil con los horarios descargados |
@@ -69,9 +69,13 @@ visita web:
 - Ajuntament de València (`geoportal.valencia.es`): próximas salidas de la
   estación de Metrovalencia que tienes abierta, al abrirla y cada 30 segundos
   mientras está en pantalla. Recibe el código de esa estación.
-- Metro Bilbao (`cms.metrobilbao.eus`), Metro de Málaga (`metromalaga.es`),
+- Metro de Málaga (`metromalaga.es`),
   Metro de Sevilla (`metro-sevilla.es`) y FGC (`www.fgc.cat`): sus horarios,
   solo si los descargas.
+- Mobility Database (`files.mobilitydatabase.org`): copia pública de los
+  horarios de Metro de Madrid y de la EMT de València, solo si la fuente oficial
+  no los da. Recibe lo mismo que cualquier descarga (tu dirección IP y qué
+  fichero pides); no se le envía ninguna clave.
 - Ministerio de Transportes, NAP (`nap.transportes.gob.es`): solo si
   configuras una clave.
 - OpenFreeMap (`tiles.openfreemap.org`, servido por Cloudflare): imágenes del mapa.
@@ -93,6 +97,14 @@ terceros que recojan datos.
 
 La pantalla «Datos y ajustes», donde se escriben las credenciales, no permite
 hacer capturas de pantalla y se ve en blanco en la vista de apps recientes.
+
+## Cambios de la versión 11
+
+- Nuevo destino: `files.mobilitydatabase.org`, como copia de reserva de los
+  horarios de Metro de Madrid (el CRTM ya no permite descargarlos) y de la EMT
+  de València.
+- Se retira Metro Bilbao: la app borra sus horarios y ya no se conecta a
+  `cms.metrobilbao.eus`.
 
 ## Cambios de la versión 10
 
